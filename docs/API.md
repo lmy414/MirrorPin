@@ -2,6 +2,16 @@
 
 本文档面向 `mirrorpin-core` 使用者。产品入口统一为 `generatePatternBead()` 或板规封装 `generateForBoard()`。
 
+## 包入口
+
+浏览器和 Web Worker 从 `mirrorpin-core/browser` 导入算法、色卡、质量档、RGBA 渲染和材料统计。浏览器打包时不会引入 `sharp` 或 Node.js 内置模块。
+
+```ts
+import { generateForBoard, renderPatternImage } from 'mirrorpin-core/browser';
+```
+
+Node.js 项目可继续从 `mirrorpin-core` 导入全部 API，包括 `renderPatternSvg()` 和 `renderPatternPng()`。也可以通过 `mirrorpin-core/render-node` 单独导入 Node 渲染器。
+
 ## 数据类型
 
 ```ts

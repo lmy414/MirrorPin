@@ -4,7 +4,7 @@
 import sharp from 'sharp';
 import type { Grid } from '../core/types';
 import { hexToRgb } from '../core/color';
-import { countGridMaterials, type MaterialRow } from '../core/materials';
+import { countGridMaterials } from '../core/materials';
 
 export interface RenderNodeOptions {
   /** 每格边长（px），默认 40 */

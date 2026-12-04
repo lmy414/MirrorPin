@@ -10,7 +10,6 @@ function boxFilter(src: Float64Array, W: number, H: number, r: number, weights?:
   const tmp = new Float64Array(W * H);
   const tmpWeight = new Float64Array(W * H);
   const out = new Float64Array(W * H);
-  const win = 2 * r + 1;
   for (let y = 0; y < H; y++) {
     let sum = 0;
     let weightSum = 0;

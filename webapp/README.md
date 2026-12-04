@@ -21,11 +21,12 @@ npm run serve:webapp
 
 - `webapp/pages/*.html`：上传、生成中、结果、错误四个物理页面。
 - `webapp/generating/index.html`、`webapp/result/index.html`、`webapp/error/index.html`：根级无扩展名路由别名，不依赖服务器 rewrite。
-- `webapp/app/main.mjs`：页面控制、IndexedDB 恢复、下载与 requestId/stale-result 防护。
-- `webapp/app/params.mjs`：可测试的参数解析、旧记录迁移与完整表单恢复；当前参数 schema 保留用户明确改动。
+- `webapp/app/main.mjs` 负责页面控制、下载和 Worker 消息校验。
+- `webapp/app/jobs.mjs` 按 `jobId` 在 IndexedDB 中保存输入与结果，刷新时可恢复对应任务。
+- `webapp/app/params.mjs` 负责参数解析、旧表单迁移和恢复。质量档字段留空时使用档位默认值，手填值随表单保存。
 - `webapp/entry.worker.ts`：Worker 源码，调用共享 `runWorkerGeneration()`。
 - `webapp/app/algo.worker.mjs`：构建生成的 Worker bundle。
-- `webapp/app/algo.mjs`：主线程只保留板规、profile、渲染与材料统计。
+- `webapp/app/algo.mjs` 提供板规、质量档、渲染、材料统计和版本信息。
 - `webapp/app/styles.css`：本地 Tailwind 构建产物，无 CDN。
 - `webapp/app/icons.mjs`：本地图标，无外部脚本。
 
@@ -33,7 +34,7 @@ Worker 进度阶段：`prepare / resample / candidates / optimize / cleanup / do
 
 ## 数据处理
 
-图片处理和图纸生成均在浏览器本地完成，图片和生成结果保留在当前设备。当前会话数据保存在浏览器 IndexedDB，页面不依赖远程 API、CDN 或第三方字体。
+图片处理和图纸生成均在浏览器本地完成，图片和生成结果保留在当前设备。每次生成的图片、参数和结果一起保存在浏览器 IndexedDB 中。页面只加载部署包内的资源。
 
 ## 部署包
 
