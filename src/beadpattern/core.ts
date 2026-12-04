@@ -634,10 +634,9 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
   if (diagnostics) { diagnostics.resamplePasses = 1; diagnostics.actualResamplePasses = 1; diagnostics.internalIntegrationPasses = samples.integrationPasses ?? 1; diagnostics.resampleMethod = method; diagnostics.sourceFloodApplied = removeBg === 'flood'; }
 
   const candidates = timed('candidates', () => buildPaletteCandidates(samples, canonicalSwatches, spatial.topK));
+  // gridSamplesToRgba rounds coverage × 255, so alpha >= 128 means coverage >= 0.5.
   const initial = useDither ? matchDitherData(grid, sampled.data, palette) : matchDirectData(grid, sampled.data, palette);
-  const initialLabels = Uint16Array.from(initial, (value) => value < 0 ? 0 : value);
-  const validLabels = (): Int32Array => Int32Array.from(initial, (value) => value < 0 ? -1 : value);
-  let labels: Uint16Array;
+  let finalIdx: Int32Array;
   let optimizerIterations = 0;
   let energyBefore = 0;
   let energyAfter = 0;
@@ -647,46 +646,41 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
   let cleanupEnergyAfter = 0;
   let colorBudgetEnergyBefore = 0;
   let colorBudgetEnergyAfter = 0;
-  if (spatial.enabled && !useDither) {
-    const optimized = timed('optimize', () => optimizeSpatialLabels(samples, candidates, canonicalSwatches, spatial));
-    labels = optimized.labels; optimizerIterations = optimized.iterations; energyBefore = optimized.energyBefore; energyAfter = optimized.energyAfter;
-    optimizerEnergyBefore = optimized.energyBefore; optimizerEnergyAfter = optimized.energyAfter;
-  } else {
-    emit('optimize');
-    labels = initialLabels;
-    energyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, labels, spatial);
-    energyAfter = energyBefore;
-    optimizerEnergyBefore = energyBefore; optimizerEnergyAfter = energyAfter;
-  }
-  const beforeMetrics = measureSpatialFragmentation(validLabels(), gw, gh);
+  const beforeMetrics = measureSpatialFragmentation(initial, gw, gh);
   const sharedBudget = createOperationBudget(options.maxOperations ?? Math.max(1, gw * gh * 3));
   let cleanupOperationCount = 0;
   let colorBudgetOperationCount = 0;
 
-  if (spatial.enabled && !useDither) {
+  if (spatial.enabled) {
+    const optimized = timed('optimize', () => optimizeSpatialLabels(samples, candidates, canonicalSwatches, spatial));
+    const labels = optimized.labels;
+    optimizerIterations = optimized.iterations; energyBefore = optimized.energyBefore;
+    optimizerEnergyBefore = optimized.energyBefore; optimizerEnergyAfter = optimized.energyAfter;
     cleanupEnergyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, labels, { smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma });
     const cleaned = timed('cleanup', () => cleanupSpatialLabels(samples, candidates, canonicalSwatches, labels, { maxRegionSize: spatial.cleanupMaxSize, confidence: spatial.cleanupConfidence, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget }));
-    labels = cleaned.labels;
     cleanupEnergyAfter = cleaned.diagnostics.energyAfter;
     cleanupOperationCount = sharedBudget.count;
-    colorBudgetEnergyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, labels, { smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma });
-    const budgeted = enforceSpatialColorBudget(samples, candidates, canonicalSwatches, labels, { minBeads: options.minBeads ?? 0, maxColors: options.maxColors, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget });
-    labels = budgeted.labels; colorBudgetOperationCount = sharedBudget.count - cleanupOperationCount; colorBudgetEnergyAfter = budgeted.diagnostics.energyAfter; energyAfter = colorBudgetEnergyAfter;
+    colorBudgetEnergyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, cleaned.labels, { smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma });
+    const budgeted = enforceSpatialColorBudget(samples, candidates, canonicalSwatches, cleaned.labels, { minBeads: options.minBeads ?? 0, maxColors: options.maxColors, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget });
+    colorBudgetOperationCount = sharedBudget.count - cleanupOperationCount; colorBudgetEnergyAfter = budgeted.diagnostics.energyAfter; energyAfter = colorBudgetEnergyAfter;
+    finalIdx = Int32Array.from(budgeted.labels, (label, i) => samples.coverage[i]! < 0.5 ? -1 : label);
   } else {
+    emit('optimize');
+    // The energy API requires unsigned indices and skips cells by coverage.
+    const energyLabels = Uint16Array.from(initial, (label) => Math.max(0, label));
+    energyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, energyLabels, spatial);
+    energyAfter = energyBefore;
+    optimizerEnergyBefore = energyBefore; optimizerEnergyAfter = energyAfter;
     emit('cleanup');
     cleanupEnergyBefore = energyAfter;
     cleanupEnergyAfter = energyAfter;
     colorBudgetEnergyBefore = energyAfter;
     colorBudgetEnergyAfter = energyAfter;
-    if (options.despeckle) {
-      const cleaned = despeckle(initial, gw, gh, 2);
-      labels = Uint16Array.from(cleaned, (value) => value < 0 ? 0 : value);
-    }
-    if (options.maxColors && options.maxColors > 0) labels = Uint16Array.from(limitColorsIdx(Int32Array.from(labels), palette, options.maxColors));
-    if ((options.minBeads ?? 0) > 1) labels = Uint16Array.from(mergeRareIdx(Int32Array.from(labels), palette, options.minBeads!));
+    finalIdx = options.despeckle ? despeckle(initial, gw, gh, 2) : initial;
+    if (options.maxColors && options.maxColors > 0) finalIdx = limitColorsIdx(finalIdx, palette, options.maxColors);
+    if ((options.minBeads ?? 0) > 1) finalIdx = mergeRareIdx(finalIdx, palette, options.minBeads!);
   }
 
-  const finalIdx = Int32Array.from(labels, (label, i) => samples.coverage[i]! < 0.5 ? -1 : label);
   const afterMetrics = measureSpatialFragmentation(finalIdx, gw, gh);
   const cells: Grid['cells'] = [];
   for (let y = 0; y < gh; y++) {

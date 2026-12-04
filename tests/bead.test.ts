@@ -246,3 +246,29 @@ describe('despeckle 去杂', () => {
     expect(out[0]).toBe(5);
   });
 });
+
+describe('non-spatial transparent cells', () => {
+  const options = {
+    palette: [{ code: 'K', hex: '000000' }, { code: 'W', hex: 'FFFFFF' }],
+    spatial: { enabled: false },
+    smooth: 'none',
+  } as const;
+
+  it.each([
+    {}, { despeckle: true }, { maxColors: 1 }, { minBeads: 2 },
+    { dither: true, despeckle: true, maxColors: 1, minBeads: 2 },
+  ])('keeps a lone white bead with %j', (advanced) => {
+    const img = makeImage(4, 4, (x, y) => x === 1 && y === 1 ? [255, 255, 255, 255] : [0, 0, 0, 0]);
+    const grid = generatePatternBead(img, { ...options, ...advanced, maxSide: 4 });
+    expect(grid.cells[1]![1]).toMatchObject({ code: 'W', external: false });
+    expect(grid.cells.flat().filter((cell) => cell.external)).toHaveLength(15);
+    expect(grid.colorCount).toBe(1);
+  });
+
+  it('does not diffuse dithering error through a transparent gap', () => {
+    const img = makeImage(3, 1, (x) => x === 1 ? [255, 255, 255, 0] : [110, 110, 110, 255]);
+    const grid = generatePatternBead(img, { ...options, maxSide: 3, dither: true });
+    expect(grid.cells[0]!.map((cell) => cell.code)).toEqual(['K', '', 'K']);
+    expect(grid.cells[0]![1]!.external).toBe(true);
+  });
+});
