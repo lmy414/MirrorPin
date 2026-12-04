@@ -389,8 +389,8 @@ html {
               </button>
             </div>
             <div class="grid grid-cols-2 gap-3">
-              <label class="space-y-1"><span class="text-xs text-muted-foreground">空间强度</span><input id="spatial-strength" type="number" min="0" step="0.05" value="0.35" data-default="0.35" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"></label>
-              <label class="space-y-1"><span class="text-xs text-muted-foreground">清理区域上限</span><input id="cleanup-size" type="number" min="0" step="1" value="2" data-default="2" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"></label>
+              <label class="space-y-1"><span class="text-xs text-muted-foreground">空间强度</span><input id="spatial-strength" type="number" min="0" step="0.01" placeholder="0.35" data-default="" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"></label>
+              <label class="space-y-1"><span class="text-xs text-muted-foreground">清理区域上限</span><input id="cleanup-size" type="number" min="1" step="1" placeholder="2" data-default="" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"></label>
             </div>
           </div>
 
@@ -398,11 +398,11 @@ html {
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <label for="max-colors" class="text-sm font-medium text-foreground">最大颜色数</label>
-                <p class="text-xs text-muted-foreground">默认：不限</p>
+                <p class="text-xs text-muted-foreground">留空使用质量档默认值，填 0 表示不限</p>
               </div>
               <button type="button" class="reset-link shrink-0 text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">恢复默认</button>
             </div>
-            <input id="max-colors" type="number" placeholder="不限" data-default="" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <input id="max-colors" type="number" min="0" step="1" placeholder="不限" data-default="" class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           </div>
 
           <div class="space-y-2">

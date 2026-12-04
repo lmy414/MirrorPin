@@ -53,6 +53,7 @@
     "@tailwindcss/cli": "^4.1.13",
     "@types/pngjs": "^6.0.5",
     "esbuild": "^0.27.7",
+    "fake-indexeddb": "^6.2.8",
     "pngjs": "^7.0.0",
     "tailwindcss": "^4.1.13",
     "tsup": "^8.0.0",

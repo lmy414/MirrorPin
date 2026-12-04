@@ -5,95 +5,68 @@ import {
   renderPatternImage,
   resolveQualityProfile,
 } from './algo.mjs';
-import {
-  PARAMS_SCHEMA_VERSION,
-  normalizeSavedFormState,
-  parseOptionalPositiveInteger,
-} from './params.mjs';
+import { buildGenerationParams, normalizeSavedFormState } from './params.mjs';
+import { createJob, getJob, getLegacyDraft, settleJob } from './jobs.mjs';
 
-const DB_NAME = 'mirrorpin-webapp';
-const DB_STORE = 'kv';
-const DB_VERSION = 2;
 const STAGE_LABELS = {
   prepare: '准备图片与前景', resample: '重采样到拼豆网格', candidates: '计算候选色',
   optimize: '空间颜色优化', cleanup: '清理小区域与颜色预算', done: '生成完成',
 };
+const query = new URLSearchParams(location.search);
+const pageJobId = query.get('job') || undefined;
+const ERROR_MESSAGES = {
+  storage: '无法访问浏览器本地存储，请返回后重试。',
+  image: '未找到上传的图片，请返回重新选择。',
+  result: '没有可展示的图纸，请重新生成。',
+};
 
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(DB_STORE)) req.result.createObjectStore(DB_STORE); };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+function pageUrl(page, jobId) {
+  return `./${page}.html${jobId ? `?job=${encodeURIComponent(jobId)}` : ''}`;
+}
+function goToError(issue, jobId) {
+  const url = new URL(pageUrl('error', jobId), location.href);
+  url.searchParams.set('issue', issue);
+  location.href = url.href;
+}
+function bindBackLinks(jobId) {
+  if (!jobId) return;
+  document.querySelectorAll('a[href="./index.html"]').forEach((link) => {
+    link.href = pageUrl('index', jobId);
   });
 }
-async function idbPut(key, value) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, 'readwrite');
-    tx.objectStore(DB_STORE).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-async function idbGet(key) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, 'readonly');
-    const req = tx.objectStore(DB_STORE).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+function bindJob(page, jobId) {
+  if (!pageJobId) history.replaceState(null, '', pageUrl(page, jobId));
+  bindBackLinks(jobId);
 }
 function val(selector) { return document.querySelector(selector)?.value; }
-function checked(selector) { return Boolean(document.querySelector(selector)?.checked); }
 function toggleOn(id) { return document.getElementById(id)?.getAttribute('aria-checked') === 'true'; }
-function numVal(id) {
-  const raw = document.getElementById(id)?.value?.trim() ?? '';
-  return raw === '' ? undefined : Number(raw);
-}
-function positiveIntVal(id) {
-  return parseOptionalPositiveInteger(document.getElementById(id)?.value);
-}
-function mergeAdvanced(base, override) {
-  return { ...base, ...override, spatial: { ...(base?.spatial ?? {}), ...(override?.spatial ?? {}) } };
-}
-const SMOOTH_MAP = {
-  l0: { smooth: 'l0', smoothLambda: 0.02 }, weak: { smooth: 'l0', smoothLambda: 0.005 },
-  guided: { smooth: 'guided', smoothEps: 100, smoothRadius: 8 }, gaussian: { smooth: 'gauss', smoothSigma: 1 }, off: { smooth: 'none' },
-};
+function selectedQuality() { return val('input[name="complexity"]:checked') || 'standard'; }
+function field(id) { return document.getElementById(id)?.value; }
 function collectParams() {
-  const quality = val('input[name="complexity"]:checked') || 'standard';
-  const profile = resolveQualityProfile(quality);
-  const smoothKey = val('input[name="smooth"]:checked') || 'guided';
-  const scaleKey = val('input[name="scale"]:checked') || 'area';
-  const spatialEnabled = document.getElementById('spatial-toggle') ? toggleOn('spatial-toggle') : true;
-  const spatialStrength = numVal('spatial-strength');
-  const cleanupSize = numVal('cleanup-size');
-  const override = {
-    ...(SMOOTH_MAP[smoothKey] ?? SMOOTH_MAP.guided),
-    scale: scaleKey === 'box' ? 'area' : scaleKey,
-    maxColors: positiveIntVal('max-colors') ?? profile.advanced?.maxColors,
-    dither: toggleOn('dither-toggle'),
-    despeckle: toggleOn('despeckle-toggle'),
-    renderCell: positiveIntVal('render-cell') ?? 40,
-    renderBoard: positiveIntVal('render-board') ?? 29,
-    backgroundTolerance: numVal('bg-tolerance') ?? 12,
-    spatial: {
-      enabled: spatialEnabled,
-      ...(spatialStrength === undefined ? {} : { smoothness: spatialStrength }),
-      ...(cleanupSize === undefined ? {} : { cleanupMaxSize: cleanupSize }),
-    },
-  };
-  return {
-    paramsSchemaVersion: PARAMS_SCHEMA_VERSION,
+  const quality = selectedQuality();
+  return buildGenerationParams({
     board: val('input[name="board-preset"]:checked') || '78x78',
     palette: val('#palette-select') || 'mard221',
-    minBeads: profile.minBeads,
-    removeBg: toggleOn('remove-bg-toggle'),
-    advanced: mergeAdvanced(profile.advanced, override),
     quality,
-  };
+    removeBg: toggleOn('remove-bg-toggle'),
+    smooth: val('input[name="smooth"]:checked') || 'guided',
+    scale: val('input[name="scale"]:checked') || 'area',
+    maxColors: field('max-colors'),
+    dither: toggleOn('dither-toggle'),
+    despeckle: toggleOn('despeckle-toggle'),
+    renderCell: field('render-cell'),
+    renderBoard: field('render-board'),
+    backgroundTolerance: field('bg-tolerance'),
+    spatialEnabled: toggleOn('spatial-toggle'),
+    spatialStrength: field('spatial-strength'),
+    cleanupSize: field('cleanup-size'),
+  }, resolveQualityProfile(quality));
+}
+function showQualityDefaults() {
+  const { advanced } = resolveQualityProfile(selectedQuality());
+  document.getElementById('spatial-strength').placeholder = String(advanced.spatial.smoothness);
+  document.getElementById('cleanup-size').placeholder = String(advanced.spatial.cleanupMaxSize);
+  document.getElementById('max-colors').placeholder = String(advanced.maxColors ?? '不限');
 }
 async function decodeImage(blob) {
   const bmp = await createImageBitmap(blob);
@@ -121,7 +94,7 @@ function setInputValue(id, value) {
   if (input) input.value = value === undefined ? '' : String(value);
 }
 function restoreFormState(saved) {
-  const state = normalizeSavedFormState(saved);
+  const state = normalizeSavedFormState(saved, resolveQualityProfile);
   checkRadio('board-preset', state.board);
   checkRadio('complexity', state.quality);
   checkRadio('smooth', state.smooth);
@@ -137,6 +110,7 @@ function restoreFormState(saved) {
   setInputValue('render-cell', state.renderCell);
   setInputValue('render-board', state.renderBoard);
   setInputValue('bg-tolerance', state.backgroundTolerance);
+  showQualityDefaults();
 }
 function resetFormGroup(button) {
   const group = button.closest('.space-y-2');
@@ -163,26 +137,35 @@ function bootIndex() {
   const zone = document.getElementById('upload-zone');
   const cta = document.getElementById('generate-cta');
   if (!cta) return;
+  let draft;
   zone?.addEventListener('click', (event) => { if (event.target !== fileInput) fileInput?.click(); });
   zone?.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); fileInput?.click(); } });
   fileInput?.addEventListener('change', () => { const file = fileInput.files?.[0]; if (file) showUpload(file, file.name); });
   document.querySelector('#upload-filled button')?.addEventListener('click', (event) => { event.stopPropagation(); fileInput?.click(); });
   document.querySelectorAll('.toggle-switch').forEach((button) => button.addEventListener('click', () => setToggle(button, button.getAttribute('aria-checked') !== 'true')));
   document.querySelectorAll('.reset-link').forEach((button) => button.addEventListener('click', () => resetFormGroup(button)));
+  document.querySelectorAll('input[name="complexity"]').forEach((input) => input.addEventListener('change', showQualityDefaults));
+  showQualityDefaults();
   const advancedToggle = document.getElementById('advanced-toggle');
   const advancedBody = document.getElementById('advanced-body');
   advancedToggle?.addEventListener('click', () => advancedBody?.classList.toggle('hidden'));
-  idbGet('img').then((previous) => { if (previous?.blob) showUpload(previous.blob, previous.name); });
-  idbGet('params').then((params) => { if (params) restoreFormState(params); });
+  (async () => {
+    draft = await getJob(pageJobId) ?? (pageJobId ? undefined : await getLegacyDraft());
+    if (draft?.img?.blob && !fileInput?.files?.[0]) showUpload(draft.img.blob, draft.img.name);
+    if (draft?.params) restoreFormState(draft.params);
+  })().catch((error) => console.warn('无法恢复本地编辑内容', error));
   cta.addEventListener('click', async () => {
-    const file = fileInput?.files?.[0]; const previous = await idbGet('img');
-    if (!file && !previous) return;
-    const blob = file ?? previous.blob; const name = file?.name ?? previous.name;
+    const file = fileInput?.files?.[0];
+    const img = file ? { name: file.name, type: file.type, blob: file } : draft?.img;
+    if (!img?.blob) return;
+    cta.disabled = true;
     try {
-      await idbPut('img', { name, type: blob.type, blob });
-      await idbPut('params', collectParams());
-      location.href = './generating.html';
-    } catch (error) { await idbPut('error', error instanceof Error ? error.message : String(error)); location.href = './error.html'; }
+      const jobId = crypto.randomUUID();
+      await createJob(jobId, img, collectParams());
+      location.href = pageUrl('generating', jobId);
+    } catch {
+      goToError('storage', pageJobId);
+    }
   });
 }
 function bootGenerating() {
@@ -212,22 +195,44 @@ function bootGenerating() {
     });
   };
   updateProgress('prepare', 0);
-  let worker = null; let requestId = crypto.randomUUID(); let cancelled = false;
-  const fail = async (message) => { await idbPut('error', String(message)); location.href = './error.html'; };
-  document.getElementById('cancel-generate')?.addEventListener('click', (event) => {
-    event.preventDefault(); cancelled = true;
+  let worker = null;
+  let jobId = pageJobId;
+  const requestId = crypto.randomUUID();
+  let cancelled = false;
+  const goToOutcome = (status) => {
+    if (status === 'done') location.href = pageUrl('result', jobId);
+    else if (status === 'error') location.href = pageUrl('error', jobId);
+    else if (status === 'cancelled') location.href = pageUrl('index', jobId);
+    else goToError('image', jobId);
+  };
+  document.getElementById('cancel-generate')?.addEventListener('click', async (event) => {
+    event.preventDefault();
+    if (cancelled) return;
+    cancelled = true;
     worker?.postMessage({ type: 'cancel', requestId }); worker?.terminate(); worker = null;
-    requestId = ''; location.href = './index.html';
+    try {
+      if (jobId) await settleJob(jobId, { status: 'cancelled' });
+      location.href = pageUrl('index', jobId);
+    } catch {
+      goToError('storage', jobId);
+    }
   });
   (async () => {
-    const savedImage = await idbGet('img'); const params = (await idbGet('params')) ?? {};
-    if (!savedImage) return fail('未找到上传的图片，请返回重新选择。');
+    const job = await getJob(jobId);
+    if (cancelled) return;
+    if (!job) return goToError('image', jobId);
+    ({ jobId } = job);
+    bindJob('generating', jobId);
+    if (job.status !== 'pending') return goToOutcome(job.status);
+    const { img: savedImage, params } = job;
     const spec = BOARD_PRESETS[params.board] ?? BOARD_PRESETS['78x78'];
     if (summary) summary.textContent = `${spec.label.split('（')[0]} · ${params.palette === 'mard291' ? 'MARD 291' : 'MARD 221'} · ${params.quality ?? 'standard'} · ${params.removeBg ? '抠白底' : '保留背景'}`;
+    let result;
     try {
       const rgba = await decodeImage(savedImage.blob);
+      if (cancelled) return;
       worker = new Worker(new URL('./algo.worker.mjs', import.meta.url), { type: 'module' });
-      const result = await new Promise((resolve, reject) => {
+      result = await new Promise((resolve, reject) => {
         worker.onmessage = (event) => {
           const message = event.data;
           if (message.requestId !== requestId) return;
@@ -239,18 +244,27 @@ function bootGenerating() {
         worker.onerror = (event) => reject(new Error(event.message || 'Worker 运行失败'));
         worker.postMessage({ type: 'generate', requestId, img: rgba, params }, [rgba.data.buffer]);
       });
+    } catch (error) {
+      if (!cancelled) {
+        const status = await settleJob(jobId, { status: 'error', error: error instanceof Error ? error.message : String(error) });
+        if (!cancelled) goToOutcome(status);
+      }
+      return;
+    } finally {
       worker?.terminate(); worker = null;
-      if (cancelled || result.requestId !== requestId) return;
-      await idbPut('grid', result.grid);
-      await idbPut('meta', {
-        schemaVersion: DB_VERSION, algorithmVersion: result.algorithmVersion, name: savedImage.name.replace(/\.[^.]+$/, ''),
+    }
+    if (cancelled) return;
+    const status = await settleJob(jobId, {
+      status: 'done', grid: result.grid,
+      meta: {
+        algorithmVersion: result.algorithmVersion, name: savedImage.name.replace(/\.[^.]+$/, ''),
         board: params.board, palette: params.palette, quality: params.quality,
         renderCell: params.advanced?.renderCell ?? 40, renderBoard: params.advanced?.renderBoard ?? 29,
         elapsedMs: result.elapsedMs, diagnostics: result.diagnostics,
-      });
-      location.href = './result.html';
-    } catch (error) { worker?.terminate(); worker = null; if (!cancelled) await fail(error instanceof Error ? error.message : error); }
-  })();
+      },
+    });
+    if (!cancelled) goToOutcome(status);
+  })().catch(() => { if (!cancelled) goToError('storage', jobId); });
 }
 function fmt(value) { return Number(value).toLocaleString('zh-CN'); }
 function fmtMs(ms) { return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`; }
@@ -261,8 +275,10 @@ function canvasFromRgba(rgba) {
 function downloadBlob(blob, filename) { const a = document.createElement('a'); a.download = filename; a.href = URL.createObjectURL(blob); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function bootResult() {
   (async () => {
-    const grid = await idbGet('grid'); const meta = (await idbGet('meta')) ?? {};
-    if (!grid) { await idbPut('error', '没有可展示的图纸，请重新生成。'); location.href = './error.html'; return; }
+    const job = await getJob(pageJobId);
+    if (job?.status !== 'done') { goToError('result', job?.jobId ?? pageJobId); return; }
+    const { grid, meta, jobId } = job;
+    bindJob('result', jobId);
     const materials = countGridMaterials(grid); const total = materials.reduce((sum, row) => sum + row.count, 0);
     const diagnostics = meta.diagnostics ?? {}; const paletteLabel = meta.palette === 'mard291' ? 'MARD 291' : 'MARD 221';
     const info = document.querySelector('[data-region="info-bar"] p');
@@ -277,9 +293,27 @@ function bootResult() {
     const totalEl = document.querySelector('#material-list tfoot .mirrorpin-mono'); if (totalEl) totalEl.textContent = fmt(total);
     document.getElementById('download-png')?.addEventListener('click', () => canvasFromRgba(renderPatternImage(grid, { cell: meta.renderCell ?? 40, board: meta.renderBoard ?? 29, showCodes: true, showCoords: true })).toBlob((blob) => blob && downloadBlob(blob, `${meta.name || 'pattern'}_pattern.png`), 'image/png'));
     document.getElementById('download-csv')?.addEventListener('click', () => downloadBlob(new Blob([['code,hex,count', ...materials.map((row) => `${row.code},#${row.hex},${row.count}`)].join('\n')], { type: 'text/csv;charset=utf-8' }), `${meta.name || 'pattern'}_materials.csv`));
-  })();
+  })().catch(() => goToError('storage', pageJobId));
 }
 function percent(value) { return typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : '—'; }
-function bootError() { idbGet('error').then((message) => { const target = document.querySelector('.mirrorpin-body') ?? document.querySelector('main p'); if (target && message) target.textContent = message; }); }
+async function bootError() {
+  bindBackLinks(pageJobId);
+  const target = document.querySelector('.mirrorpin-body') ?? document.querySelector('main p');
+  if (!target) return;
+  const issue = query.get('issue');
+  if (Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, issue)) {
+    target.textContent = ERROR_MESSAGES[issue];
+    return;
+  }
+  try {
+    const job = await getJob(pageJobId);
+    if (job?.status === 'error') {
+      target.textContent = job.error;
+      bindJob('error', job.jobId);
+    }
+  } catch {
+    target.textContent = ERROR_MESSAGES.storage;
+  }
+}
 const page = location.pathname.split('/').pop() || 'index.html';
 if (page.includes('result')) bootResult(); else if (page.includes('generating')) bootGenerating(); else if (page.includes('error')) bootError(); else bootIndex();

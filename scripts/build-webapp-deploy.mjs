@@ -17,7 +17,7 @@ for (const route of ['generating', 'result', 'error']) {
 await mkdir(path.dirname(output), { recursive: true });
 
 for (const file of ['index.html', 'DEPLOYMENT.md']) await cp(path.join(root, 'webapp', file), path.join(staging, file));
-for (const file of ['main.mjs', 'params.mjs', 'algo.mjs', 'algo.worker.mjs', 'styles.css', 'icons.mjs']) {
+for (const file of ['main.mjs', 'params.mjs', 'jobs.mjs', 'algo.mjs', 'algo.worker.mjs', 'styles.css', 'icons.mjs']) {
   await cp(path.join(root, 'webapp', 'app', file), path.join(staging, 'app', file));
 }
 for (const file of ['index.html', 'generating.html', 'result.html', 'error.html']) {

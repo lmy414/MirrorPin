@@ -1,4 +1,13 @@
-export const PARAMS_SCHEMA_VERSION: 1;
+import type { TopLevelOptions } from '../../src/board';
+import type { QualityProfileId, QualityProfileOptions } from '../../src/product-profiles';
+
+export const PARAMS_SCHEMA_VERSION: 2;
+
+interface ProfileOverrides {
+  maxColors?: number;
+  spatialStrength?: number;
+  cleanupSize?: number;
+}
 
 export interface SavedWebappParams {
   paramsSchemaVersion?: number;
@@ -6,6 +15,7 @@ export interface SavedWebappParams {
   palette?: string;
   quality?: string;
   removeBg?: boolean;
+  profileOverrides?: ProfileOverrides;
   advanced?: {
     smooth?: string;
     smoothLambda?: number;
@@ -38,9 +48,17 @@ export interface RestoredWebappFormState {
   renderBoard: number;
   backgroundTolerance: number;
   spatialEnabled: boolean;
-  spatialStrength: number;
-  cleanupSize: number;
+  spatialStrength: number | undefined;
+  cleanupSize: number | undefined;
 }
 
+type NumericField = 'maxColors' | 'spatialStrength' | 'cleanupSize' | 'renderCell' | 'renderBoard' | 'backgroundTolerance';
+type FormValues = Omit<RestoredWebappFormState, NumericField> & Partial<Record<NumericField, number | string>>;
+
+export function buildGenerationParams(form: FormValues, profile: QualityProfileOptions): TopLevelOptions & {
+  quality: QualityProfileId;
+  paramsSchemaVersion: typeof PARAMS_SCHEMA_VERSION;
+  profileOverrides: ProfileOverrides;
+};
 export function parseOptionalPositiveInteger(value: unknown): number | undefined;
-export function normalizeSavedFormState(saved?: SavedWebappParams): RestoredWebappFormState;
+export function normalizeSavedFormState(saved: SavedWebappParams | undefined, resolveProfile: (id: QualityProfileId) => QualityProfileOptions): RestoredWebappFormState;

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import packageJson from '../package.json';
@@ -23,6 +24,34 @@ describe('self-contained webapp deployment', () => {
     for (const route of ['generating', 'result', 'error']) {
       const html = readFileSync(resolve(root, 'webapp', route, 'index.html'), 'utf8');
       expect(html).toContain(`../pages/${route}.html`);
+    }
+  });
+
+  it('serves the physical index for the root and each directory alias', async () => {
+    const server = spawn(process.execPath, ['scripts/serve-webapp.mjs', '0'], { cwd: root });
+    try {
+      const port = await new Promise<string>((resolve, reject) => {
+        let output = '';
+        server.stdout.on('data', (chunk) => {
+          output += chunk;
+          const port = /localhost:(\d+)\//.exec(output)?.[1];
+          if (port) resolve(port);
+        });
+        server.once('error', reject);
+        server.once('exit', (code) => reject(new Error(`Static server exited with ${code}`)));
+      });
+      await Promise.all(['/', '/generating', '/generating/', '/result', '/result/', '/error', '/error/'].map(async (route) => {
+        const name = route.replace(/\//g, '');
+        const response = await fetch(`http://127.0.0.1:${port}${route}?job=example`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('Content-Type')).toContain('text/html');
+        expect(new URL(response.url).searchParams.get('job')).toBe('example');
+        const html = await response.text();
+        expect(html).toBe(readFileSync(resolve(root, 'webapp', name, 'index.html'), 'utf8'));
+        if (name) expect(html).toContain('location.search');
+      }));
+    } finally {
+      server.kill();
     }
   });
 
@@ -65,6 +94,7 @@ describe('self-contained webapp deployment', () => {
       resolve(root, 'webapp', 'DEPLOYMENT.md'),
       resolve(root, 'webapp', 'app', 'main.mjs'),
       resolve(root, 'webapp', 'app', 'params.mjs'),
+      resolve(root, 'webapp', 'app', 'jobs.mjs'),
       resolve(root, 'webapp', 'app', 'icons.mjs'),
       ...['index', 'generating', 'result', 'error'].map((name) =>
         resolve(root, 'webapp', 'pages', `${name}.html`),
