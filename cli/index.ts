@@ -17,8 +17,8 @@ const VERSION = ALGORITHM_VERSION;
 const HELP = `MirrorPin ${VERSION} — 拼豆图纸生成工具
 
 用法:
-  node E:\\M_Workbench\\MirrorPin\\dist\\cli.js <input> -o <output.png> [选项]
-  node E:\\M_Workbench\\MirrorPin\\dist\\cli.js <input> --materials <清单.csv> [选项]
+  node ./dist/cli.js <input> -o <output.png> [选项]
+  node ./dist/cli.js <input> --materials <清单.csv> [选项]
 
 必选其一:
   -o, --output <path>     输出图纸 PNG 路径
@@ -49,8 +49,8 @@ const HELP = `MirrorPin ${VERSION} — 拼豆图纸生成工具
   -V, --version           显示版本
 
 示例:
-  node E:\\M_Workbench\\MirrorPin\\dist\\cli.js "E:\\Downloads\\Q13_peek_探头.png" -o "E:\\M_Workbench\\MirrorPin\\output\\Q13_pattern.png" --materials "E:\\M_Workbench\\MirrorPin\\output\\Q13_materials.csv"
-  node E:\\M_Workbench\\MirrorPin\\dist\\cli.js "E:\\Downloads\\Q13_peek_探头.png" -o "E:\\M_Workbench\\MirrorPin\\output\\Q13_pattern_mard221.png" --palette mard221 --min-beads 5 --no-blur --colors 0
+  node ./dist/cli.js ./input.png -o ./output.png --materials ./materials.csv
+  node ./dist/cli.js ./input.png -o ./output-mard221.png --palette mard221 --min-beads 5 --no-blur --colors 0
 `;
 
 function printHelp(): void {

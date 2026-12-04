@@ -12,9 +12,9 @@ npx tsc --noEmit     # 类型检查（覆盖 src + cli + tests + scripts）
 ## CLI 验证
 
 ```bash
-node E:\M_Workbench\MirrorPin\dist\cli.js --help
-node E:\M_Workbench\MirrorPin\dist\cli.js --version
-node E:\M_Workbench\MirrorPin\dist\cli.js "E:\Downloads\Q13_peek_探头.png" -o "E:\M_Workbench\MirrorPin\output\Q13_pattern.png" --materials "E:\M_Workbench\MirrorPin\output\Q13_materials.csv" --palette mard221 --min-beads 5
+node ./dist/cli.js --help
+node ./dist/cli.js --version
+node ./dist/cli.js ./input.png -o ./output.png --materials ./materials.csv --palette mard221 --min-beads 5
 ```
 
 非法参数（如 `--max-side abc`、`--palette WRONG`）应报可读错误而非静默 NaN。
@@ -24,7 +24,7 @@ node E:\M_Workbench\MirrorPin\dist\cli.js "E:\Downloads\Q13_peek_探头.png" -o 
 `web/` 为独立 Vite 项目（非 npm workspaces），通过 `@lib -> ../src` 别名复用算法库：
 
 ```bash
-cd E:\M_Workbench\MirrorPin\web
+cd ./web
 npm install
 npm run dev
 npm run build

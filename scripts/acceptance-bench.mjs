@@ -20,11 +20,13 @@ const {
 } = api;
 
 const args = parseArgs(process.argv.slice(2));
+if (args.q13 === true) throw new Error('--q13 缺少图片路径');
+const q13Input = args.q13 ?? process.env.MIRRORPIN_Q13_PATH;
+const q13Path = q13Input ? path.resolve(q13Input) : null;
 const boards = (args.boards ?? '52x52,78x78,104x104,78x52').split(',').map(parseBoard);
 const runs = positiveInteger(args.runs ?? '3', 'runs');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const outputRoot = path.resolve(args.output ?? path.join(root, 'output', 'acceptance', stamp));
-const q13Path = path.resolve(args.q13 ?? 'E:\\Downloads\\Q13_peek_探头.png');
 await mkdir(outputRoot, { recursive: true });
 
 const cases = [];
@@ -47,6 +49,7 @@ for (const fixtureId of fixtureIds) for (const board of boards) {
 
 let q13Included = false;
 try {
+  if (!q13Path) throw new Error('请用 --q13 或 MIRRORPIN_Q13_PATH 指定图片路径');
   const q13 = await decodeImage(q13Path);
   q13Included = true;
   for (const board of boards) {
