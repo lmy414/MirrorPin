@@ -142,7 +142,14 @@ function bootIndex() {
   zone?.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); fileInput?.click(); } });
   fileInput?.addEventListener('change', () => { const file = fileInput.files?.[0]; if (file) showUpload(file, file.name); });
   document.querySelector('#upload-filled button')?.addEventListener('click', (event) => { event.stopPropagation(); fileInput?.click(); });
-  document.querySelectorAll('.toggle-switch').forEach((button) => button.addEventListener('click', () => setToggle(button, button.getAttribute('aria-checked') !== 'true')));
+  const exclusiveSwitches = { 'spatial-toggle': 'dither-toggle', 'dither-toggle': 'spatial-toggle' };
+  document.querySelectorAll('.toggle-switch').forEach((button) => button.addEventListener('click', () => {
+    const next = button.getAttribute('aria-checked') !== 'true';
+    setToggle(button, next);
+    if (next && exclusiveSwitches[button.id]) {
+      setToggle(document.getElementById(exclusiveSwitches[button.id]), false);
+    }
+  }));
   document.querySelectorAll('.reset-link').forEach((button) => button.addEventListener('click', () => resetFormGroup(button)));
   document.querySelectorAll('input[name="complexity"]').forEach((input) => input.addEventListener('change', showQualityDefaults));
   showQualityDefaults();

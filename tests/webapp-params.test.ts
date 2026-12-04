@@ -123,4 +123,12 @@ describe('Webapp parameter persistence', () => {
     expect(restored).toMatchObject({ maxColors: undefined, spatialStrength: undefined, cleanupSize: undefined, renderCell: 44 });
     expect(buildGenerationParams(restored, resolveQualityProfile(restored.quality)).advanced?.spatial?.smoothness).toBe(0.62);
   });
+
+  it('disables spatial optimization for dithering in submitted and restored parameters', () => {
+    const form = normalizeSavedFormState(undefined, resolveQualityProfile);
+    const params = buildGenerationParams({ ...form, dither: true }, resolveQualityProfile('standard'));
+    expect(params.advanced).toMatchObject({ dither: true, spatial: { enabled: false } });
+    expect(normalizeSavedFormState({ advanced: { dither: true, spatial: { enabled: true } } }, resolveQualityProfile))
+      .toMatchObject({ dither: true, spatialEnabled: false });
+  });
 });

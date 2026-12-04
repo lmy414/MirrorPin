@@ -7,16 +7,10 @@ import { DEFAULT_GENERATION_OPTIONS } from './core/options';
 import { generatePatternBead, type SmoothKind, type ScaleKind, type ProgressHook } from './beadpattern/core';
 import type { SpatialQuantizeOptions } from './core/types';
 import { MARD291, MARD221 } from './palettes/mard291';
+import { BOARD_PRESETS, type BoardSpec } from './board-presets';
 
-export type BoardSpec = '52x52' | '78x78' | '104x104' | '78x52';
+export { BOARD_PRESETS, type BoardSpec } from './board-presets';
 export type PaletteId = 'mard291' | 'mard221';
-
-export const BOARD_PRESETS: Record<BoardSpec, { w: number; h: number; label: string }> = {
-  '52x52': { w: 52, h: 52, label: '52×52' },
-  '78x78': { w: 78, h: 78, label: '78×78（单板）' },
-  '104x104': { w: 104, h: 104, label: '104×104（双板）' },
-  '78x52': { w: 78, h: 52, label: '78×52（非标）' },
-};
 
 export interface BoardAdvancedOptions {
   /** 统一 core 预处理 k-means 选项；默认不传则关闭。 */

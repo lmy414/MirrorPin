@@ -67,6 +67,7 @@
     const complexity = selectedValue('complexity', 'standard');
     const profile = resolveQualityProfile(complexity);
     const explicitMinBeads = nonNegativeIntegerValue('min-beads', undefined);
+    const dither = switchValue('dither-toggle');
     return {
       board: selectedValue('board', '78x78'),
       palette: $('#palette-select').value,
@@ -79,12 +80,12 @@
         scale: $('#scale-select').value === 'box' ? 'area' : $('#scale-select').value,
         colors: nonNegativeIntegerValue('preprocess-colors', 0),
         maxColors: numberValue('max-colors', profile.advanced && profile.advanced.maxColors),
-        dither: switchValue('dither-toggle'),
+        dither,
         despeckle: switchValue('despeckle-toggle'),
         renderCell: numberValue('render-cell', 40),
         renderBoard: nonNegativeValue('render-board', 29),
         backgroundTolerance: nonNegativeValue('bg-tolerance', 12),
-        spatial: { ...((profile.advanced && profile.advanced.spatial) || {}), enabled: true },
+        spatial: { ...((profile.advanced && profile.advanced.spatial) || {}), enabled: !dither },
       },
     };
   }

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import packageJson from '../package.json';
@@ -58,6 +59,13 @@ describe('self-contained webapp deployment', () => {
   it('exposes acceptance and deployment build commands', () => {
     expect(packageJson.scripts.acceptance).toContain('acceptance-bench.mjs');
     expect(packageJson.scripts['build:webapp-deploy']).toContain('build-webapp-deploy.mjs');
+  });
+
+  it('keeps the generation pipeline out of the main-thread module', async () => {
+    const bundle = await build({ absWorkingDir: root, entryPoints: ['webapp/entry.ts'], bundle: true, platform: 'browser', format: 'esm', metafile: true, write: false });
+    expect(Object.keys(bundle.metafile.inputs)).not.toContain('src/beadpattern/core.ts');
+    const [output] = Object.values(bundle.metafile.outputs);
+    expect(output?.exports).toEqual(['ALGORITHM_VERSION', 'BOARD_PRESETS', 'QUALITY_PROFILES', 'countGridMaterials', 'renderPatternImage', 'resolveQualityProfile']);
   });
 
   it('keeps public documentation product-facing', () => {
