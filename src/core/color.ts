@@ -15,6 +15,17 @@ function linearize(v: number): number {
   return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
 }
 
+export function srgbToLinear(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('sRGB value 必须为有限数');
+  return linearize(value);
+}
+
+export function linearToSrgb(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('linear value 必须为有限数');
+  const normalized = value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+  return normalized * 255;
+}
+
 /** sRGB → Oklab（Björn Ottosson 经典系数） */
 export function srgbToOklab(c: RGB): Oklab {
   const r = linearize(c.r);

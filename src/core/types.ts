@@ -68,8 +68,46 @@ export interface FragmentationSnapshot {
   validCellCount: number;
 }
 
+/** Gaps between adjacent near-neutral material tones, in 0–255 sRGB luma. */
+export interface NeutralToneGap {
+  sampleCells: number;
+  sourceMedian: number;
+  darkerCode: string;
+  pivotCode: string;
+  lighterCode: string;
+  lowerGap: number;
+  upperGap: number;
+}
+
+export interface StructureDiagnostics {
+  analysisWidth: number;
+  analysisHeight: number;
+  sourceRegions: number;
+  accentCells: number;
+  /** Optional so older stored generation records remain readable. */
+  hardEdgeCells?: number;
+  fittedStrokeCells?: number;
+  materialTones?: number;
+  mergedRegions?: number;
+  cleanedCells?: number;
+  canonicalGroups?: number;
+  alignedInstances?: number;
+  canonicalCells?: number;
+  motifs?: ReadonlyArray<{
+    kind: 'patch' | 'ring';
+    /** Centers in analysis-image pixels, measured from the top-left edge. */
+    instances: ReadonlyArray<{ x: number; y: number; mirrored: boolean }>;
+  }>;
+}
+
 /** Pipeline diagnostics. Low-level fragmentation metrics remain compatible. */
 export interface PipelineDiagnostics {
+  composition?: import('./composition').CompositionLayout;
+  scene?: import('../product-profiles').SceneId;
+  resolvedScene?: import('../product-profiles').SceneId;
+  neutralToneGap?: NeutralToneGap;
+  structure?: StructureDiagnostics;
+  resampleMethod?: import('./resample').ResampleMethod;
   componentCount: number;
   smallComponentCount: number;
   smallComponentRatio: number;

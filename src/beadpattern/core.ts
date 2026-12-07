@@ -1,6 +1,5 @@
-// 转像素核心：source ForegroundMask → mask-aware crop/extension/smooth →
-// 一次 area/DPID resample → top-K CIEDE2000 → spatial optimize/cleanup。
-// clean 默认统一为 guided+area+spatial；smooth 只影响 RGB，alpha/final mask 不变。
+// 构图与前景 mask → 可选平滑 → contour/area/DPID → MARD 色卡与空间优化。
+// 底层调用可选场景，板规入口默认采用 illustration。
 // 组件与生成器一一对应：crop_to_subject / crop_to_aspect / to_grid(Image.BOX)
 //   / flood_remove_bg / match_direct / match_dither / despeckle / limit_colors。
 
@@ -11,16 +10,18 @@ import { l0Smooth } from '../core/l0';
 import { guidedSmooth } from '../core/guided';
 import { gaussianBlur } from '../core/preprocess';
 import { applyMaskForSmoothing } from '../core/smoothing';
-import { extendMaskedRgb } from '../core/background';
 import {
+  extendMaskedRgb,
   buildForegroundMask,
-  cropImageAndMaskToAspect,
-  cropImageAndMaskToSubject,
+  aspectCropRect,
+  foregroundBounds,
+  cropImageAndMaskRect,
   type ForegroundMask,
 } from '../core/background';
 import {
   areaResampleToGrid,
-  dpidResampleToGrid,
+  resampleContent,
+  type ResampleMethod,
   fitResampleToGrid,
   gridSamplesToRgba,
   type GridSamples,
@@ -28,16 +29,20 @@ import {
 import { quantizeImage } from '../core/color-quantize';
 import { normalizeSwatches } from '../core/palette';
 import { buildPaletteCandidates } from '../core/palette-candidates';
+import { selectScenePalette } from '../core/scene-palette';
 import { optimizeSpatialLabels } from '../core/spatial-quantize';
 import { cleanupSpatialLabels, enforceSpatialColorBudget, computeSpatialLabelEnergy, createOperationBudget } from '../core/label-regions';
 import { DEFAULT_GENERATION_OPTIONS, GENERATION_PROFILES, resolveSpatialQuantizeOptions } from '../core/options';
 import { measureSpatialFragmentation } from '../core/quantize';
+import { resolveComposition, type CompositionOptions, type CompositionLayout } from '../core/composition';
+import { resolveQualityProfile, resolveSceneProfile, type QualityProfileId, type SceneId } from '../product-profiles';
+import { illustrationSampler } from '../core/illustration-detail';
 import type { PipelineDiagnostics } from '../core/types';
 
 /** 保边平滑算法（转像素前应用） */
 export type SmoothKind = 'none' | 'gauss' | 'guided' | 'l0';
 /** 降采样算法 */
-export type ScaleKind = 'box' | 'area' | 'dpid';
+export type ScaleKind = 'box' | 'adaptive' | ResampleMethod;
 
 // ---------------------------------------------------------------------------
 // 内部表示：网格 = 扁平 RGBA(gw*gh*4)；色卡 = codes/hexes/rgb(0..255)/lab
@@ -133,6 +138,7 @@ function cropRect(img: RgbaImage, x0: number, y0: number, x1: number, y1: number
   y1 = Math.min(height, y1);
   const w = Math.max(1, x1 - x0);
   const h = Math.max(1, y1 - y0);
+  if (w === width && h === height) return img;
   const out = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -255,9 +261,17 @@ export function floodRemoveBg(grid: GridRgba, tol = 12): Uint8ClampedArray {
 export function matchDirectData(grid: GridRgba, alpha: Uint8ClampedArray, palette: BeadPalette): Int32Array {
   const { gw, gh, data } = grid;
   const idx = new Int32Array(gw * gh).fill(-1);
+  const cache = new Map<number, number>();
   for (let i = 0; i < gw * gh; i++) {
-    if ((alpha[i * 4 + 3] as number) < 128) continue;
-    idx[i] = nearestIndex({ r: data[i * 4]!, g: data[i * 4 + 1]!, b: data[i * 4 + 2]! }, palette);
+    if (alpha[i * 4 + 3]! < 128) continue;
+    const r = data[i * 4]!, g = data[i * 4 + 1]!, b = data[i * 4 + 2]!;
+    const key = (r << 16) | (g << 8) | b;
+    let label = cache.get(key);
+    if (label === undefined) {
+      label = nearestIndex({ r, g, b }, palette);
+      cache.set(key, label);
+    }
+    idx[i] = label;
   }
   return idx;
 }
@@ -460,13 +474,12 @@ export function mergeRareIdx(idx: Int32Array, palette: BeadPalette, minBeads: nu
 
 export interface BeadDiagnostics extends Partial<PipelineDiagnostics> {
   resamplePasses?: number;
-  resampleMethod?: 'area' | 'dpid';
   sourceFloodApplied?: boolean;
 }
 
 export interface ResampleEvent {
   phase: 'fit' | 'direct';
-  method: 'area' | 'dpid';
+  method: ResampleMethod;
 }
 
 export type ResampleHook = (event: ResampleEvent) => void;
@@ -482,6 +495,11 @@ export interface ProgressEvent { stage: GenerationStage; progress: number }
 export type ProgressHook = (event: ProgressEvent) => void;
 
 export interface BeadOptions {
+  /** Explicit composition supersedes the legacy fill and cropToSubject switches. */
+  composition?: CompositionOptions;
+  /** Optional scene defaults, overridden by explicit smooth/scale/spatial settings. */
+  scene?: SceneId;
+  quality?: QualityProfileId;
   palette?: readonly Swatch[];
   /** 网格最大边长（auto 模式，按原图比例取另一边） */
   maxSide?: number;
@@ -541,7 +559,7 @@ const DEFAULTS_BEAD = {
   backgroundTolerance: 12,
 };
 
-function chooseGrid(img: RgbaImage, opts: BeadOptions): { gw: number; gh: number; fit: boolean } {
+function chooseGrid(img: Pick<RgbaImage, 'width' | 'height'>, opts: BeadOptions): { gw: number; gh: number; fit: boolean } {
   if (opts.fixed) {
     if (!Number.isInteger(opts.fixed.w) || opts.fixed.w < 1 || !Number.isInteger(opts.fixed.h) || opts.fixed.h < 1) {
       throw new Error('fixed.w/fixed.h 必须为正整数');
@@ -587,15 +605,16 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
     }
   };
   const profile = options.profile ?? 'clean';
-  const spatial = resolveSpatialQuantizeOptions({ ...DEFAULT_GENERATION_OPTIONS.spatial, ...(options.spatial ?? {}), enabled: profile === 'legacy' ? false : options.spatial?.enabled ?? DEFAULT_GENERATION_OPTIONS.spatial.enabled });
+  const scene = options.scene === undefined ? undefined : resolveSceneProfile(options.scene);
   const rawSwatches = options.palette ?? MARD291;
-  const canonicalSwatches = normalizeSwatches(rawSwatches);
+  const fullPalette = normalizeSwatches(rawSwatches);
+  let canonicalSwatches: readonly Swatch[] = fullPalette;
   if (canonicalSwatches.length === 0) throw new Error('palette 不能为空');
   if (options.maxColors !== undefined && (!Number.isInteger(options.maxColors) || options.maxColors < 0)) throw new Error('maxColors 必须为非负整数');
   if (options.minBeads !== undefined && (!Number.isInteger(options.minBeads) || options.minBeads < 0)) throw new Error('minBeads 必须为非负整数');
   const useDither = options.dither ?? (profile === 'legacy' ? GENERATION_PROFILES.legacy.dither : DEFAULT_GENERATION_OPTIONS.dither);
-  if (useDither && spatial.enabled) throw new Error('dither 与 spatial clean mode 不兼容；请显式 profile=legacy 或关闭 spatial');
-  const palette = buildBeadPalette(canonicalSwatches);
+  const spatialEnabled = profile !== 'legacy' && (options.spatial?.enabled ?? DEFAULT_GENERATION_OPTIONS.spatial.enabled);
+  if (useDither && spatialEnabled) throw new Error('dither 与 spatial clean mode 不兼容；请显式 profile=legacy 或关闭 spatial');
   const removeBg = options.removeBg ?? DEFAULTS_BEAD.removeBg;
   const tol = options.backgroundTolerance ?? DEFAULTS_BEAD.backgroundTolerance;
   if (!Number.isFinite(tol) || tol < 0) throw new Error('backgroundTolerance 必须为有限非负数');
@@ -603,12 +622,34 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
   let work = img;
   let mask!: ForegroundMask;
   let chosen!: { gw: number; gh: number; fit: boolean };
-  const smooth = options.smooth ?? (profile === 'legacy' ? GENERATION_PROFILES.legacy.smooth : DEFAULT_GENERATION_OPTIONS.smooth);
+  let layout!: CompositionLayout;
+  const smooth = options.smooth ?? scene?.smooth ?? (profile === 'legacy' ? GENERATION_PROFILES.legacy.smooth : DEFAULT_GENERATION_OPTIONS.smooth);
   timed('prepare', () => {
-    mask = buildForegroundMask(work, { mode: removeBg, tolerance: tol, alpha: { threshold: 128 } });
-    if (options.cropToSubject) ({ image: work, mask } = cropImageAndMaskToSubject(work, mask));
-    chosen = chooseGrid(work, options);
-    if (options.fill && chosen.fit) ({ image: work, mask } = cropImageAndMaskToAspect(work, mask, chosen.gw, chosen.gh));
+    const maskOptions = { mode: removeBg, tolerance: tol, alpha: { threshold: 128 } };
+    if (img.data.length !== img.width * img.height * 4) throw new Error('image data 长度不匹配');
+    if (!options.composition && (options.cropToSubject || options.fill)) {
+      // Older library callers may request a mask-centered crop.
+      mask = buildForegroundMask(work, maskOptions);
+      const trim = options.cropToSubject ? foregroundBounds(mask) : undefined;
+      if (trim) ({ image: work, mask } = cropImageAndMaskRect(work, mask, trim.x, trim.y, trim.x + trim.width, trim.y + trim.height));
+      chosen = chooseGrid(work, options);
+      const cover = options.fill && chosen.fit;
+      layout = resolveComposition(work.width, work.height, chosen.gw, chosen.gh, { mode: cover ? 'cover' : 'contain' });
+      if (cover) {
+        const rect = aspectCropRect(mask, chosen.gw, chosen.gh);
+        ({ image: work, mask } = cropImageAndMaskRect(work, mask, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height));
+        layout.source = rect;
+      }
+      layout.source.x += trim?.x ?? 0;
+      layout.source.y += trim?.y ?? 0;
+    } else {
+      chosen = chooseGrid(options.composition?.crop ?? img, options);
+      layout = resolveComposition(img.width, img.height, chosen.gw, chosen.gh, options.composition);
+      const rect = layout.source;
+      work = cropRect(img, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+      mask = buildForegroundMask(work, maskOptions);
+    }
+    if (diagnostics) { diagnostics.composition = layout; diagnostics.scene = options.scene; }
     if (smooth === 'gauss') {
       const sigma = options.smoothSigma ?? 1;
       if (!Number.isFinite(sigma) || sigma <= 0 || sigma > 64) throw new Error('smoothSigma 必须为 finite、正数且不超过 64');
@@ -622,18 +663,33 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
   });
 
   const { gw, gh } = chosen;
-  const scale = options.scale ?? (profile === 'legacy' ? GENERATION_PROFILES.legacy.scale : DEFAULT_GENERATION_OPTIONS.scale);
-  if (scale !== 'box' && scale !== 'dpid' && scale !== 'area') throw new Error(`scale 非法: ${String(scale)}`);
-  const method = scale === 'dpid' ? 'dpid' as const : 'area' as const;
-  const samples = timed('resample', () => method === 'dpid'
-    ? dpidResampleToGrid(work, gw, gh, { mask, lambda: options.dpidLambda ?? 1 })
-    : areaResampleToGrid(work, gw, gh, { mask }));
-  options.onResample?.({ phase: 'direct', method });
+  const scale = options.scale ?? scene?.scale ?? (profile === 'legacy' ? GENERATION_PROFILES.legacy.scale : DEFAULT_GENERATION_OPTIONS.scale);
+  if (scale !== 'adaptive' && scale !== 'detail' && scale !== 'box' && scale !== 'dpid' && scale !== 'area' && scale !== 'contour') throw new Error('scale 非法: ' + String(scale));
+  const method = scale === 'adaptive' ? illustrationSampler(work, mask) : scale === 'box' ? 'area' : scale;
+  const resolvedScene = options.scene === 'illustration' && method === 'detail' ? 'detailed' : options.scene;
+  const activeScene = resolvedScene === options.scene ? scene : resolveSceneProfile(resolvedScene);
+  const quality = options.quality ? resolveQualityProfile(options.quality, resolvedScene) : undefined;
+  const spatial = resolveSpatialQuantizeOptions({ ...activeScene?.spatial, ...quality?.advanced?.spatial, ...options.spatial, enabled: spatialEnabled });
+  const maxColors = options.maxColors ?? quality?.advanced?.maxColors ?? activeScene?.maxColors;
+  const minBeads = options.minBeads ?? quality?.minBeads ?? 0;
+  if (diagnostics) diagnostics.resolvedScene = resolvedScene;
+  const samples = timed('resample', () => resampleContent(work, gw, gh, layout.content, method, { mask, palette: fullPalette, lambda: options.dpidLambda ?? 1 }));
+  if (diagnostics) { diagnostics.neutralToneGap = samples.neutralToneGap; diagnostics.structure = samples.structure; }
+  const padded = layout.content.width !== gw || layout.content.height !== gh;
+  options.onResample?.({ phase: padded ? 'fit' : 'direct', method });
   const sampled = gridSamplesToRgba(samples);
   const grid: GridRgba = { gw, gh, data: sampled.data };
   if (diagnostics) { diagnostics.resamplePasses = 1; diagnostics.actualResamplePasses = 1; diagnostics.internalIntegrationPasses = samples.integrationPasses ?? 1; diagnostics.resampleMethod = method; diagnostics.sourceFloodApplied = removeBg === 'flood'; }
 
-  const candidates = timed('candidates', () => buildPaletteCandidates(samples, canonicalSwatches, spatial.topK));
+  const candidates = timed('candidates', () => {
+    const full = buildPaletteCandidates(samples, canonicalSwatches, spatial.topK);
+    if (!scene) return full;
+    const selected = selectScenePalette(samples, full, canonicalSwatches, maxColors ?? 0, minBeads);
+    if (selected === canonicalSwatches) return full;
+    canonicalSwatches = selected;
+    return buildPaletteCandidates(samples, canonicalSwatches, spatial.topK);
+  });
+  const palette = buildBeadPalette(canonicalSwatches);
   // gridSamplesToRgba rounds coverage × 255, so alpha >= 128 means coverage >= 0.5.
   const initial = useDither ? matchDitherData(grid, sampled.data, palette) : matchDirectData(grid, sampled.data, palette);
   let finalIdx: Int32Array;
@@ -656,12 +712,21 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
     const labels = optimized.labels;
     optimizerIterations = optimized.iterations; energyBefore = optimized.energyBefore;
     optimizerEnergyBefore = optimized.energyBefore; optimizerEnergyAfter = optimized.energyAfter;
-    cleanupEnergyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, labels, { smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma });
-    const cleaned = timed('cleanup', () => cleanupSpatialLabels(samples, candidates, canonicalSwatches, labels, { maxRegionSize: spatial.cleanupMaxSize, confidence: spatial.cleanupConfidence, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget }));
-    cleanupEnergyAfter = cleaned.diagnostics.energyAfter;
+
+    const cleaned = timed('cleanup', () => {
+      if (spatial.cleanupMaxSize === 0) return labels;
+      const result = cleanupSpatialLabels(samples, candidates, canonicalSwatches, labels, {
+        maxRegionSize: spatial.cleanupMaxSize, confidence: spatial.cleanupConfidence,
+        smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget,
+      });
+      cleanupEnergyBefore = result.diagnostics.energyBefore;
+      cleanupEnergyAfter = result.diagnostics.energyAfter;
+      return result.labels;
+    });
+    if (spatial.cleanupMaxSize === 0) cleanupEnergyBefore = cleanupEnergyAfter = optimizerEnergyAfter;
     cleanupOperationCount = sharedBudget.count;
-    colorBudgetEnergyBefore = computeSpatialLabelEnergy(samples, candidates, canonicalSwatches, cleaned.labels, { smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma });
-    const budgeted = enforceSpatialColorBudget(samples, candidates, canonicalSwatches, cleaned.labels, { minBeads: options.minBeads ?? 0, maxColors: options.maxColors, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget });
+    colorBudgetEnergyBefore = cleanupEnergyAfter;
+    const budgeted = enforceSpatialColorBudget(samples, candidates, canonicalSwatches, cleaned, { minBeads, maxColors, smoothness: spatial.smoothness, edgeSigma: spatial.edgeSigma, operationBudget: sharedBudget });
     colorBudgetOperationCount = sharedBudget.count - cleanupOperationCount; colorBudgetEnergyAfter = budgeted.diagnostics.energyAfter; energyAfter = colorBudgetEnergyAfter;
     finalIdx = Int32Array.from(budgeted.labels, (label, i) => samples.coverage[i]! < 0.5 ? -1 : label);
   } else {
@@ -677,8 +742,8 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
     colorBudgetEnergyBefore = energyAfter;
     colorBudgetEnergyAfter = energyAfter;
     finalIdx = options.despeckle ? despeckle(initial, gw, gh, 2) : initial;
-    if (options.maxColors && options.maxColors > 0) finalIdx = limitColorsIdx(finalIdx, palette, options.maxColors);
-    if ((options.minBeads ?? 0) > 1) finalIdx = mergeRareIdx(finalIdx, palette, options.minBeads!);
+    if (maxColors && maxColors > 0) finalIdx = limitColorsIdx(finalIdx, palette, maxColors);
+    if (minBeads > 1) finalIdx = mergeRareIdx(finalIdx, palette, minBeads);
   }
 
   const afterMetrics = measureSpatialFragmentation(finalIdx, gw, gh);
@@ -694,15 +759,21 @@ export function generatePatternBead(img: RgbaImage, options: BeadOptions): Grid 
   const colorSet = new Set<string>();
   for (const row of cells) for (const cell of row) if (!cell.external) colorSet.add(cell.code);
   emit('done');
+  // Keep public label indices in the caller's canonical MARD palette even
+  // when optimization used a scene-specific subset.
+  const publicIndex = (diagnostics || options.onDetailedResult) && canonicalSwatches !== fullPalette
+    ? canonicalSwatches.map(swatch => fullPalette.indexOf(swatch)) : undefined;
+  const publicLabels = (labels: Int32Array) => publicIndex
+    ? Int32Array.from(labels, label => label < 0 ? -1 : publicIndex[label]!) : labels.slice();
   options.onDetailedResult?.({
     samples,
-    initialLabels: Int32Array.from(initial),
-    finalLabels: finalIdx.slice(),
-    palette: canonicalSwatches,
+    initialLabels: publicLabels(initial),
+    finalLabels: publicLabels(finalIdx),
+    palette: fullPalette,
   });
   if (diagnostics) {
     const smallSnapshot = (metrics: typeof beforeMetrics) => metrics;
-    Object.assign(diagnostics, { componentCount: afterMetrics.componentCount, singletonComponentCount: afterMetrics.singletonComponentCount, singletonRatio: afterMetrics.singletonRatio, smallComponentCount: afterMetrics.smallComponentCount, smallComponentRatio: afterMetrics.smallComponentRatio, smallComponentThreshold: 2 as const, validCellCount: afterMetrics.validCellCount, boundaryCount: afterMetrics.boundaryCount, adjacencyCount: afterMetrics.adjacencyCount, boundaryRatio: afterMetrics.boundaryRatio, colorCountBefore: new Set(initial.filter((v, i) => v >= 0 && samples.coverage[i]! >= 0.5)).size, colorCountAfter: colorSet.size, singletonRatioBefore: beforeMetrics.singletonRatio, singletonRatioAfter: afterMetrics.singletonRatio, smallComponentRatioBefore: beforeMetrics.smallComponentRatio, smallComponentRatioAfter: afterMetrics.smallComponentRatio, optimizerIterations, energyBefore, energyAfter, optimizerEnergyBefore, optimizerEnergyAfter, cleanupEnergyBefore, cleanupEnergyAfter, colorBudgetEnergyBefore, colorBudgetEnergyAfter, totalEnergyBefore: optimizerEnergyBefore, totalEnergyAfter: colorBudgetEnergyAfter, stageOrder: [...stages], stages: [...stages], timings: { ...timings }, actualResamplePasses: 1, internalIntegrationPasses: samples.integrationPasses ?? 1, operationBudget: sharedBudget.limit, cleanupOperationCount, colorBudgetOperationCount, fragmentationBefore: smallSnapshot(beforeMetrics), fragmentationAfter: smallSnapshot(afterMetrics), labelsBefore: Array.from(initial), totalTimeMs: Date.now() - started });
+    Object.assign(diagnostics, { componentCount: afterMetrics.componentCount, singletonComponentCount: afterMetrics.singletonComponentCount, singletonRatio: afterMetrics.singletonRatio, smallComponentCount: afterMetrics.smallComponentCount, smallComponentRatio: afterMetrics.smallComponentRatio, smallComponentThreshold: 2 as const, validCellCount: afterMetrics.validCellCount, boundaryCount: afterMetrics.boundaryCount, adjacencyCount: afterMetrics.adjacencyCount, boundaryRatio: afterMetrics.boundaryRatio, colorCountBefore: new Set(initial.filter((v, i) => v >= 0 && samples.coverage[i]! >= 0.5)).size, colorCountAfter: colorSet.size, singletonRatioBefore: beforeMetrics.singletonRatio, singletonRatioAfter: afterMetrics.singletonRatio, smallComponentRatioBefore: beforeMetrics.smallComponentRatio, smallComponentRatioAfter: afterMetrics.smallComponentRatio, optimizerIterations, energyBefore, energyAfter, optimizerEnergyBefore, optimizerEnergyAfter, cleanupEnergyBefore, cleanupEnergyAfter, colorBudgetEnergyBefore, colorBudgetEnergyAfter, totalEnergyBefore: optimizerEnergyBefore, totalEnergyAfter: colorBudgetEnergyAfter, stageOrder: [...stages], stages: [...stages], timings: { ...timings }, actualResamplePasses: 1, internalIntegrationPasses: samples.integrationPasses ?? 1, operationBudget: sharedBudget.limit, cleanupOperationCount, colorBudgetOperationCount, fragmentationBefore: smallSnapshot(beforeMetrics), fragmentationAfter: smallSnapshot(afterMetrics), labelsBefore: Array.from(publicLabels(initial)), totalTimeMs: Date.now() - started });
   }
   return { rows: gh, cols: gw, cells, colorCount: colorSet.size };
 }

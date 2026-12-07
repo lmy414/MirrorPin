@@ -29,6 +29,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const outputRoot = path.resolve(args.output ?? path.join(root, 'output', 'acceptance', stamp));
 await mkdir(outputRoot, { recursive: true });
 
+const { q13Reference } = JSON.parse(await readFile(path.join(root, 'tests/fixtures/acceptance/manifest.json'), 'utf8'));
 const cases = [];
 const sheets = [];
 const fixtureIds = ['photo-noise', 'flat-illustration', 'text-lines', 'alpha-edge'];
@@ -74,11 +75,11 @@ const manifest = {
   cases,
 };
 await writeJson(path.join(outputRoot, 'manifest.json'), manifest);
-await writeJson(path.join(outputRoot, 'metrics.json'), cases.map(({ id, board, semanticTruth, baseline, clean, deltas, targets }) => ({ id, board, semanticTruth, baseline, clean, deltas, targets })));
+await writeJson(path.join(outputRoot, 'metrics.json'), cases.map(({ id, board, semanticTruth, baseline, clean, deltas, targets, q13Checks }) => ({ id, board, semanticTruth, baseline, clean, deltas, targets, q13Checks })));
 await writeJson(path.join(outputRoot, 'timing.json'), cases.map(({ id, board, timing, memory }) => ({ id, board, timing, memory })));
 if (sheets.length) await createComparisonSheet(sheets, path.join(outputRoot, 'comparison-sheet.png'));
 console.log(JSON.stringify({ output: outputRoot, summary }, null, 2));
-if (!summary.deterministic) process.exitCode = 1;
+if (!summary.deterministic || cases.some(item => Object.values(item.targets).includes(false))) process.exitCode = 1;
 
 async function runCase({ id, board, image, palette, truth, semanticTruth, runs }) {
   const caseDir = path.join(outputRoot, id, board.id);
@@ -86,22 +87,37 @@ async function runCase({ id, board, image, palette, truth, semanticTruth, runs }
   const baseOptions = {
     palette,
     fixed: { w: board.width, h: board.height },
-    fill: true,
-    cropToSubject: false,
-    smooth: 'guided',
-    scale: 'area',
+    composition: { mode: 'contain' },
   };
-  const baseline = runGeneration(image, { ...baseOptions, spatial: { enabled: false } });
+  const baseline = runGeneration(image, { ...baseOptions, smooth: 'guided', scale: 'area', spatial: { enabled: false } });
   const cleanRuns = [];
-  for (let run = 0; run < runs; run++) cleanRuns.push(runGeneration(image, { ...baseOptions, spatial: { enabled: true } }));
+  for (let run = 0; run < runs; run++) cleanRuns.push(runGeneration(image, { ...baseOptions, scene: 'illustration' }));
   const hashes = cleanRuns.map(({ grid }) => gridHash(grid));
   const clean = cleanRuns[0];
   const baselineMetrics = computeAcceptanceMetrics(baseline.details.samples, baseline.details.finalLabels, palette, truth);
   const cleanMetrics = computeAcceptanceMetrics(clean.details.samples, clean.details.finalLabels, palette, truth);
   const deltas = metricDeltas(baselineMetrics, cleanMetrics);
   const targets = evaluateTargets({ baseline: baselineMetrics, clean: cleanMetrics, deltas, semanticTruth });
+  let q13Checks;
+  if (id === 'q13' && q13Reference.canonicalGridSha256[board.id] &&
+      createHash('sha256').update(image.data).digest('hex') === q13Reference.inputRGBASha256) {
+    // The reviewed default and the older 32-material condition are both
+    // exercised. Component mix can rise as entire components disappear;
+    // measure the number of physical beads isolated on the board as well.
+    const limited = runGeneration(image, { ...baseOptions, scene: 'illustration', maxColors: 32 });
+    const limitedMetrics = computeAcceptanceMetrics(limited.details.samples, limited.details.finalLabels, palette);
+    const limitedDeltas = metricDeltas(baselineMetrics, limitedMetrics);
+    const limitedHash = gridHash(limited.grid);
+    q13Checks = { defaultComponentMixTargets: { ...targets }, materialLimit: 32, limitedHash, limitedMetrics, limitedDeltas };
+    delete targets.singletonOrSmallComponentReduction30Pct;
+    targets.defaultMatchesReviewedGrid = hashes[0] === q13Reference.canonicalGridSha256[board.id];
+    targets.limitedMatchesHistoricalGrid = limitedHash === q13Reference.limited32GridSha256[board.id];
+    targets.singletonBeadReduction30Pct = deltas.singletonBeadReduction >= 0.3;
+    targets.limitedSingletonBeadReduction30Pct = limitedDeltas.singletonBeadReduction >= 0.3;
+    targets.limitedMeanDeltaE00IncreaseAtMost1 = limitedDeltas.meanDeltaE00 <= 1;
+  }
   const report = {
-    id,
+    q13Checks, id,
     board: board.id,
     semanticTruth,
     deterministic: new Set(hashes).size === 1,
@@ -139,6 +155,7 @@ function runGeneration(image, options) {
 
 function metricDeltas(baseline, clean) {
   return {
+    singletonBeadReduction: reduction(baseline.singletonRatio * baseline.componentDensity, clean.singletonRatio * clean.componentDensity),
     meanDeltaE00: clean.meanDeltaE00 - baseline.meanDeltaE00,
     singletonReduction: reduction(baseline.singletonRatio, clean.singletonRatio),
     smallComponentReduction: reduction(baseline.smallComponentRatio, clean.smallComponentRatio),

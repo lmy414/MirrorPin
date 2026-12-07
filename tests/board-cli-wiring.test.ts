@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_GENERATION_OPTIONS, generateForBoard, generatePatternBead, MARD221 } from '../src';
+import { generateForBoard, generatePatternBead, MARD221 } from '../src';
 import { convert, parseArgs } from '../cli/index';
 import { makeImage } from './helpers';
 
@@ -12,10 +12,7 @@ describe('board/core/CLI 接线', () => {
     const img = makeImage(10, 6, (x, y) => [x * 20, y * 30, 100, 255]);
     const board = generateForBoard(img, { board: '52x52', palette: 'mard221', cropToSubject: false });
     const core = generatePatternBead(img, {
-      fixed: { w: 52, h: 52 }, fill: true, cropToSubject: false, palette: MARD221,
-      profile: 'clean', smooth: DEFAULT_GENERATION_OPTIONS.smooth, scale: DEFAULT_GENERATION_OPTIONS.scale,
-      dither: DEFAULT_GENERATION_OPTIONS.dither, spatial: DEFAULT_GENERATION_OPTIONS.spatial,
-      minBeads: DEFAULT_GENERATION_OPTIONS.minBeads,
+      fixed: { w: 52, h: 52 }, scene: 'illustration', palette: MARD221,
     });
     expect(board.grid.cells).toEqual(core.cells);
   });
@@ -30,7 +27,7 @@ describe('board/core/CLI 接线', () => {
     });
     const core = generatePatternBead(img, {
       fixed: { w: 52, h: 52 },
-      fill: true,
+      scene: 'illustration',
       cropToSubject: false,
       palette: MARD221,
       minBeads: 0,
@@ -58,7 +55,8 @@ describe('board/core/CLI 接线', () => {
       palette: undefined,
       maxSide: 8,
       colorQuantize: { colors: 0 },
-      cropToSubject: true,
+      scene: 'illustration',
+      cropToSubject: false,
       removeBg: 'none',
       despeckle: false,
       dither: false,

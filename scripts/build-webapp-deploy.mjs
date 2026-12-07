@@ -1,9 +1,10 @@
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { version: algorithmVersion } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const staging = path.join(root, 'webapp-deploy');
 const output = path.join(root, 'output', 'mirrorpin-webapp-deploy.zip');
 
@@ -29,7 +30,7 @@ for (const route of ['generating', 'result', 'error']) {
     path.join(staging, route, 'index.html'),
   );
 }
-await writeFile(path.join(staging, 'deployment.json'), `${JSON.stringify({ schemaVersion: 1, algorithmVersion: '0.3.0', entry: 'index.html', moduleMime: 'text/javascript' }, null, 2)}\n`);
+await writeFile(path.join(staging, 'deployment.json'), `${JSON.stringify({ schemaVersion: 1, algorithmVersion, entry: 'index.html', moduleMime: 'text/javascript' }, null, 2)}\n`);
 
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 execFileSync('powershell.exe', [

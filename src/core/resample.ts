@@ -1,6 +1,11 @@
-import type { RgbaImage } from './types';
+import type { NeutralToneGap, RgbaImage, Swatch } from './types';
 import type { ForegroundMask } from './background';
+import { integrateContour } from './contour';
+import { alignContourMotifs, integrateStructure } from './structure-first';
+import { resolveComposition, type ImageRect } from './composition';
 import { requirePositiveInteger } from './options';
+import { linearToSrgb, srgbToLinear } from './color';
+export { linearToSrgb, srgbToLinear } from './color';
 
 export interface GridSamples {
   width: number;
@@ -9,7 +14,7 @@ export interface GridSamples {
   linearRgb: Float32Array;
   /** Foreground area fraction per cell, 0..1. */
   coverage: Float32Array;
-  /** Coverage-weighted linear RGB variance magnitude per cell. */
+  /** Coverage-weighted RGB variance per cell, normalized to 0..1 channels (area uses linear light). */
   variance: Float32Array;
   /** Linear RGB edge magnitude toward the right neighbor. */
   edgeX: Float32Array;
@@ -17,26 +22,20 @@ export interface GridSamples {
   edgeY: Float32Array;
   /** Number of internal source-integration passes used to produce these samples. */
   integrationPasses?: number;
+  neutralToneGap?: NeutralToneGap;
+  /** Source region owning each projected cell, -1 for empty. */
+  regionIds?: Int32Array;
+  structure?: import('./types').StructureDiagnostics;
 }
 
 export interface ResampleOptions {
   mask?: ForegroundMask;
+  /** Available material tones for the detail sampler. */
+  palette?: readonly Swatch[];
 }
 
 export interface DpidResampleOptions extends ResampleOptions {
   lambda?: number;
-}
-
-export function srgbToLinear(value: number): number {
-  if (!Number.isFinite(value)) throw new Error('sRGB value 必须为有限数');
-  const normalized = value / 255;
-  return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
-}
-
-export function linearToSrgb(value: number): number {
-  if (!Number.isFinite(value)) throw new Error('linear value 必须为有限数');
-  const normalized = value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
-  return normalized * 255;
 }
 
 export function areaResampleToGrid(
@@ -149,35 +148,55 @@ export function gridSamplesToRgba(samples: GridSamples): RgbaImage {
   return { width: samples.width, height: samples.height, data };
 }
 
-export function fitResampleToGrid(
-  img: RgbaImage,
-  width: number,
-  height: number,
-  method: 'area' | 'dpid',
-  options: DpidResampleOptions = {},
-): GridSamples {
+export type ResampleMethod = 'area' | 'dpid' | 'contour' | 'detail';
+
+export function detailResampleToGrid(img: RgbaImage, width: number, height: number, options: ResampleOptions = {}): GridSamples {
   validateInputs(img, width, height, options.mask);
-  const ratio = Math.min(width / img.width, height / img.height);
-  const scaledWidth = Math.max(1, Math.round(img.width * ratio));
-  const scaledHeight = Math.max(1, Math.round(img.height * ratio));
-  const small = method === 'dpid'
-    ? dpidResampleToGrid(img, scaledWidth, scaledHeight, options)
-    : areaResampleToGrid(img, scaledWidth, scaledHeight, options);
-  if (scaledWidth === width && scaledHeight === height) return small;
+  const grid = allocateGrid(width, height);
+  integrateStructure(img, grid, options.mask, options.palette);
+  computeEdges(grid);
+  return grid;
+}
+
+export function contourResampleToGrid(img: RgbaImage, width: number, height: number, options: ResampleOptions = {}): GridSamples {
+  validateInputs(img, width, height, options.mask);
+  const grid = allocateGrid(width, height);
+  integrateContour(img, grid, options.mask);
+  alignContourMotifs(img, grid, options.mask);
+  computeEdges(grid);
+  return grid;
+}
+
+/** Sample exactly once at the intended content size, then copy rows into the board. */
+export function resampleContent(
+  img: RgbaImage, width: number, height: number, content: ImageRect,
+  method: ResampleMethod, options: DpidResampleOptions,
+): GridSamples {
+  const resample = { contour: contourResampleToGrid, detail: detailResampleToGrid, dpid: dpidResampleToGrid, area: areaResampleToGrid }[method];
+  const small = resample(img, content.width, content.height, options);
+  if (small.width === width && small.height === height) return small;
   const result = allocateGrid(width, height);
-  const offsetX = Math.floor((width - scaledWidth) / 2);
-  const offsetY = Math.floor((height - scaledHeight) / 2);
-  for (let y = 0; y < scaledHeight; y++) {
-    for (let x = 0; x < scaledWidth; x++) {
-      const source = y * scaledWidth + x;
-      const target = (y + offsetY) * width + x + offsetX;
-      result.coverage[target] = small.coverage[source]!;
-      result.variance[target] = small.variance[source]!;
-      result.linearRgb.set(small.linearRgb.subarray(source * 3, source * 3 + 3), target * 3);
-    }
+  result.integrationPasses = small.integrationPasses;
+  result.neutralToneGap = small.neutralToneGap;
+  result.structure = small.structure;
+  if (small.regionIds) result.regionIds = new Int32Array(width * height).fill(-1);
+  for (let y = 0; y < content.height; y++) {
+    const start = y * content.width, end = start + content.width;
+    const target = (y + content.y) * width + content.x;
+    if (small.regionIds) result.regionIds!.set(small.regionIds.subarray(start, end), target);
+    result.coverage.set(small.coverage.subarray(start, end), target);
+    result.variance.set(small.variance.subarray(start, end), target);
+    result.linearRgb.set(small.linearRgb.subarray(start * 3, end * 3), target * 3);
   }
   computeEdges(result);
   return result;
+}
+
+export function fitResampleToGrid(
+  img: RgbaImage, width: number, height: number, method: ResampleMethod, options: DpidResampleOptions = {},
+): GridSamples {
+  const { content } = resolveComposition(img.width, img.height, width, height);
+  return resampleContent(img, width, height, content, method, options);
 }
 
 function integrateArea(img: RgbaImage, result: GridSamples, mask?: ForegroundMask): void {

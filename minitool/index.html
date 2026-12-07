@@ -18,19 +18,18 @@
 
     <main class="page">
       <section class="intro" aria-labelledby="intro-title">
-        <p class="kicker">把图片变成可采购的拼豆图纸</p>
-        <h2 id="intro-title">上传图片，选择板规，生成图纸。</h2>
-        <p>图片不会上传网络。算法、预览和材料统计都在当前设备内完成。</p>
-        <p class="quality-note">建议使用白底或带透明通道的图片，生成质量更佳。</p>
-        <p class="quality-note">边界清晰、细节较少、颜色较少的图片更适合生成；构图复杂、细节较多或颜色丰富时，质量会下降，可能出现较多杂色。</p>
-        <p class="version-line">算法库版本 v0.3.0</p>
+        <p class="kicker">把图片变成干净可拼的 MARD 拼豆图纸</p>
+        <h2 id="intro-title">选图定构图，一键出图纸。</h2>
+        <p>默认完整保留原图不裁切；针对人物贴图、动漫头像和 Q 版插画优化五官轮廓与纯色块，减少杂色与碎边。</p>
+        <p class="quality-note">所有计算与预览都在当前设备本地完成，图片不上传网络。</p>
+        <p id="version-line" class="version-line">算法内核 v0.6.0</p>
       </section>
 
       <section class="panel" aria-labelledby="upload-title">
         <div class="section-heading">
           <div>
             <span class="step">01</span>
-            <h2 id="upload-title">上传图片</h2>
+            <h2 id="upload-title">上传图片与构图</h2>
           </div>
           <span class="hint">PNG / JPG / WebP</span>
         </div>
@@ -46,83 +45,185 @@
           <img id="source-preview" class="source-preview" alt="已选择图片预览" hidden />
         </label>
         <p id="upload-status" class="form-hint" aria-live="polite">请选择一张图片开始。</p>
+
+        <div id="composition-box" class="composition-box" hidden>
+          <div class="subhead-row">
+            <span class="field-label">构图与取景</span>
+            <button id="crop-reset" class="text-button" type="button" hidden>重置整图</button>
+          </div>
+          <div class="choice-grid two-col">
+            <label class="choice-card compact selected">
+              <input type="radio" name="composition-mode" value="contain" checked />
+              <span class="choice-title">完整放入</span>
+              <span class="choice-copy">不裁原图，留白不计豆</span>
+            </label>
+            <label class="choice-card compact">
+              <input type="radio" name="composition-mode" value="cover" />
+              <span class="choice-title">居中铺满</span>
+              <span class="choice-copy">按板规比例填满整板</span>
+            </label>
+          </div>
+
+          <div class="crop-workspace">
+            <div class="crop-stage-wrap">
+              <div class="crop-stage-label">
+                <span>原图取景框（拖动红框或四角可局部裁图）</span>
+                <span id="crop-dims" class="mono-pill">整图</span>
+              </div>
+              <div id="crop-stage" class="crop-stage" aria-label="交互裁剪区域">
+                <canvas id="crop-canvas"></canvas>
+              </div>
+            </div>
+            <div class="board-preview-wrap">
+              <div class="crop-stage-label">
+                <span>落板示意</span>
+                <span id="board-layout-pill" class="mono-pill">78 × 78</span>
+              </div>
+              <div class="board-preview-frame">
+                <canvas id="board-preview-canvas" width="200" height="200"></canvas>
+              </div>
+              <p id="composition-note" class="field-help">完整保留所选画面，不会裁掉头顶或边缘。</p>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="panel" aria-labelledby="board-title">
         <div class="section-heading">
           <div>
             <span class="step">02</span>
-            <h2 id="board-title">选择板规</h2>
+            <h2 id="board-title">选择板规与画面场景</h2>
           </div>
-          <span class="hint">固定网格尺寸</span>
+          <span class="hint">决定格数与算法策略</span>
         </div>
-        <div class="choice-grid board-grid">
-          <label class="choice-card">
-            <input type="radio" name="board" value="52x52" />
-            <span class="choice-title">52 × 52</span>
-            <span class="choice-copy">标准小图</span>
-          </label>
-          <label class="choice-card selected">
-            <input type="radio" name="board" value="78x78" checked />
-            <span class="choice-title">78 × 78</span>
-            <span class="choice-copy">单板推荐</span>
-          </label>
-          <label class="choice-card">
-            <input type="radio" name="board" value="104x104" />
-            <span class="choice-title">104 × 104</span>
-            <span class="choice-copy">双板大图</span>
-          </label>
-          <label class="choice-card">
-            <input type="radio" name="board" value="78x52" />
-            <span class="choice-title">78 × 52</span>
-            <span class="choice-copy">横向非标</span>
-          </label>
-        </div>
+
+        <fieldset class="field-group first">
+          <legend class="field-label">板子规格</legend>
+          <div class="choice-grid board-grid">
+            <label class="choice-card">
+              <input type="radio" name="board" value="52x52" />
+              <span class="choice-title">52 × 52</span>
+              <span class="choice-copy">小图挂件</span>
+            </label>
+            <label class="choice-card selected">
+              <input type="radio" name="board" value="78x78" checked />
+              <span class="choice-title">78 × 78</span>
+              <span class="choice-copy">单板推荐</span>
+            </label>
+            <label class="choice-card">
+              <input type="radio" name="board" value="104x104" />
+              <span class="choice-title">104 × 104</span>
+              <span class="choice-copy">细节双板</span>
+            </label>
+            <label class="choice-card">
+              <input type="radio" name="board" value="116x116" />
+              <span class="choice-title">116 × 116</span>
+              <span class="choice-copy">4×4 高清大板</span>
+            </label>
+            <label class="choice-card">
+              <input type="radio" name="board" value="145x145" />
+              <span class="choice-title">145 × 145</span>
+              <span class="choice-copy">5×5 精细巨幅</span>
+            </label>
+            <label class="choice-card">
+              <input type="radio" name="board" value="78x52" />
+              <span class="choice-title">78 × 52</span>
+              <span class="choice-copy">横向宽板</span>
+            </label>
+            <label class="choice-card">
+              <input type="radio" name="board" value="custom" />
+              <span class="choice-title">自定义</span>
+              <span class="choice-copy">自由设宽高格数</span>
+            </label>
+          </div>
+          <div id="custom-board-row" class="custom-board-row" hidden>
+            <label>
+              <span>宽（列数）</span>
+              <input id="custom-board-w" type="number" min="16" max="512" step="1" value="87" inputmode="numeric" />
+            </label>
+            <span class="custom-board-x" aria-hidden="true">×</span>
+            <label>
+              <span>高（行数）</span>
+              <input id="custom-board-h" type="number" min="16" max="512" step="1" value="116" inputmode="numeric" />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field-group">
+          <legend class="field-label">画面类型</legend>
+          <div class="choice-grid four-col">
+            <label class="choice-card compact selected">
+              <input type="radio" name="scene" value="illustration" checked />
+              <span class="choice-title">人物 / 动漫</span>
+              <span class="choice-copy">智能识别 · ≤96 色</span>
+            </label>
+            <label class="choice-card compact">
+              <input type="radio" name="scene" value="detailed" />
+              <span class="choice-title">精细立绘</span>
+              <span class="choice-copy">保发丝高光 · ≤96 色</span>
+            </label>
+            <label class="choice-card compact">
+              <input type="radio" name="scene" value="cartoon" />
+              <span class="choice-title">Q 版 / 简笔画</span>
+              <span class="choice-copy">纯色干净 · ≤32 色</span>
+            </label>
+            <label class="choice-card compact">
+              <input type="radio" name="scene" value="photo" />
+              <span class="choice-title">写实照片</span>
+              <span class="choice-copy">柔和渐变 · ≤80 色</span>
+            </label>
+          </div>
+        </fieldset>
       </section>
 
       <section class="panel" aria-labelledby="params-title">
         <div class="section-heading">
           <div>
             <span class="step">03</span>
-            <h2 id="params-title">调整参数</h2>
+            <h2 id="params-title">色卡与精简程度</h2>
           </div>
-          <span class="hint">默认值适合大多数图片</span>
+          <span class="hint">默认参数已针对小红书图优化</span>
         </div>
 
         <div class="field-row">
           <label class="field-label" for="palette-select">色卡</label>
           <select id="palette-select">
-            <option value="mard221" selected>MARD 221 · 标准色</option>
-            <option value="mard291">MARD 291 · 扩展色</option>
+            <option value="mard221" selected>MARD 221 · 标准色（推荐）</option>
+            <option value="mard291">MARD 291 · 扩展全色</option>
           </select>
-          <p class="field-help">标准色更容易买齐。</p>
+          <p class="field-help">标准色更容易买齐，色差更稳定。</p>
         </div>
 
         <fieldset class="field-group">
-          <legend class="field-label">颜色控制</legend>
-          <div class="choice-grid three-col">
+          <legend class="field-label">颜色还原与精简</legend>
+          <div class="choice-grid four-col">
+            <label class="choice-card compact">
+              <input type="radio" name="complexity" value="rich" />
+              <span class="choice-title">高还原</span>
+              <span id="quality-copy-rich" class="choice-copy">不限色 · 保渐变层次</span>
+            </label>
             <label class="choice-card compact selected">
               <input type="radio" name="complexity" value="standard" checked />
-              <span class="choice-title">标准</span>
-              <span class="choice-copy">不合并</span>
+              <span class="choice-title">标准推荐</span>
+              <span id="quality-copy-standard" class="choice-copy">≤96 色 · 留高光</span>
             </label>
             <label class="choice-card compact">
               <input type="radio" name="complexity" value="less" />
-              <span class="choice-title">颜色更少</span>
-              <span class="choice-copy">少于 5 豆合并</span>
+              <span class="choice-title">更干净</span>
+              <span id="quality-copy-less" class="choice-copy">≤72 色 · 少于 5 豆合并</span>
             </label>
             <label class="choice-card compact">
               <input type="radio" name="complexity" value="minimal" />
-              <span class="choice-title">颜色最少</span>
-              <span class="choice-copy">少于 10 豆合并</span>
+              <span class="choice-title">极简少色</span>
+              <span id="quality-copy-minimal" class="choice-copy">≤48 色 · 少于 10 豆合并</span>
             </label>
           </div>
         </fieldset>
 
         <div class="switch-row">
           <div>
-            <span class="field-label">抠白底</span>
-            <p class="field-help">开启后去掉纸张或纯白背景；关闭则保留原图背景。</p>
+            <span class="field-label">抠白底 / 纯色背景</span>
+            <p class="field-help">开启后去掉四边连通纯色背景；透明 PNG 会自动保留透明区。</p>
           </div>
           <button id="remove-bg-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-label="抠白底">
             <span></span>
@@ -130,37 +231,41 @@
         </div>
 
         <details class="advanced">
-          <summary>高级设置 <span>可选</span></summary>
+          <summary>高级设置 <span>一般保持默认即可</span></summary>
           <div class="advanced-body">
             <div class="field-row">
-              <label class="field-label" for="smooth-select">平滑</label>
+              <label class="field-label" for="smooth-select">预处理平滑</label>
               <select id="smooth-select">
-                <option value="guided" selected>引导滤波（默认）</option>
+                <option value="auto" selected>跟随场景推荐（默认）</option>
+                <option value="off">关闭</option>
+                <option value="guided">引导滤波</option>
                 <option value="l0">L0 标准</option>
                 <option value="weak">L0 弱</option>
-                <option value="gaussian">高斯</option>
-                <option value="off">关闭</option>
+                <option value="gaussian">高斯模糊</option>
               </select>
             </div>
             <div class="field-row">
-              <label class="field-label" for="scale-select">缩放算法</label>
+              <label class="field-label" for="scale-select">缩放采样</label>
               <select id="scale-select">
-                <option value="area" selected>精确面积（默认）</option>
+                <option value="auto" selected>跟随场景推荐（默认）</option>
+                <option value="detail">精细立绘（发丝/高光保真）</option>
+                <option value="contour">轮廓描边（粗线 Q 版推荐）</option>
+                <option value="area">精确面积</option>
                 <option value="dpid">DPID · 保细节</option>
               </select>
             </div>
             <div class="input-grid">
               <label>
                 <span>预处理降色</span>
-                <input id="preprocess-colors" type="number" min="0" max="255" step="1" value="0" inputmode="numeric" />
+                <input id="preprocess-colors" type="number" min="0" max="255" step="1" placeholder="默认关闭" inputmode="numeric" />
               </label>
               <label>
                 <span>稀有色合并</span>
-                <input id="min-beads" type="number" min="0" max="1000" step="1" placeholder="跟随颜色控制" inputmode="numeric" />
+                <input id="min-beads" type="number" min="0" max="1000" step="1" placeholder="跟随精简档" inputmode="numeric" />
               </label>
               <label>
                 <span>最大颜色数</span>
-                <input id="max-colors" type="number" min="1" max="291" inputmode="numeric" placeholder="不限" />
+                <input id="max-colors" type="number" min="0" max="291" step="1" placeholder="跟随场景（0=不限）" inputmode="numeric" />
               </label>
               <label>
                 <span>渲染格子 px</span>
@@ -171,11 +276,11 @@
                 <input id="render-board" type="number" min="0" max="104" value="29" inputmode="numeric" />
               </label>
               <label>
-                <span>白底容差</span>
+                <span>抠底容差</span>
                 <input id="bg-tolerance" type="number" min="0" max="100" value="12" inputmode="numeric" />
               </label>
             </div>
-            <p class="field-help">预处理降色填 0 表示关闭；稀有色合并填 5 表示少于 5 豆的色号并入邻近色，留空则跟随上面的颜色控制。</p>
+            <p class="field-help">留空即沿用当前画面场景的最优参数；最大颜色数填 0 可取消上限。</p>
             <div class="switch-pair">
               <button id="dither-toggle" class="switch small" type="button" role="switch" aria-checked="false">
                 <span></span>
@@ -184,16 +289,24 @@
               <button id="despeckle-toggle" class="switch small" type="button" role="switch" aria-checked="false">
                 <span></span>
               </button>
-              <label for="despeckle-toggle">去杂点</label>
+              <label for="despeckle-toggle">经典去杂点</label>
             </div>
           </div>
         </details>
       </section>
 
-      <section class="action-panel" aria-labelledby="generate-title">
-        <button id="generate-cta" class="primary-button" type="button" disabled>
-          <span id="generate-label">生成拼豆图纸</span>
-        </button>
+      <section class="action-panel" aria-labelledby="generate-cta">
+        <div class="action-buttons">
+          <button id="generate-cta" class="primary-button" type="button" disabled>
+            <span id="generate-label">生成拼豆图纸</span>
+          </button>
+          <button id="cancel-cta" class="secondary-button" type="button" hidden>取消</button>
+        </div>
+        <div id="progress-wrap" class="progress-wrap" hidden>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
         <p id="generate-status" class="action-status" aria-live="polite">选择图片后即可生成。</p>
       </section>
 
@@ -201,31 +314,89 @@
         <div class="section-heading">
           <div>
             <span class="step">04</span>
-            <h2 id="result-title">图纸结果</h2>
+            <h2 id="result-title">图纸结果与微调</h2>
           </div>
-          <button id="edit-again" class="text-button" type="button">返回修改</button>
+          <button id="edit-again" class="text-button" type="button">返回改参数</button>
         </div>
+
         <div id="result-summary" class="result-summary" aria-live="polite"></div>
+
+        <div id="tone-gap-banner" class="tone-gap-banner" hidden>
+          <span id="tone-gap-text"></span>
+          <button id="switch-mard291" class="mini-btn accent-mini" type="button">切 MARD 291 重试</button>
+        </div>
+
+        <div class="result-toolbar">
+          <div class="segmented" role="tablist" aria-label="视图模式">
+            <button id="view-tab-pattern" class="seg-btn is-active" type="button" role="tab" aria-selected="true">图纸视图</button>
+            <button id="view-tab-compare" class="seg-btn" type="button" role="tab" aria-selected="false">原图对比</button>
+          </div>
+          <div id="zoom-group" class="segmented compact-seg" aria-label="缩放倍率">
+            <button class="seg-btn is-active" type="button" data-zoom="1">1×</button>
+            <button class="seg-btn" type="button" data-zoom="2">2×</button>
+            <button class="seg-btn" type="button" data-zoom="3">3×</button>
+          </div>
+        </div>
+
+        <div id="edit-bar" class="edit-bar">
+          <div class="tool-buttons" role="group" aria-label="微调工具">
+            <button class="tool-chip is-active" type="button" data-tool="view">高亮查看</button>
+            <button class="tool-chip" type="button" data-tool="paint">点改画笔</button>
+            <button class="tool-chip" type="button" data-tool="eyedropper">吸管取色</button>
+            <button class="tool-chip" type="button" data-tool="erase">橡皮擦</button>
+          </div>
+          <div class="history-buttons">
+            <button id="edit-undo" class="mini-btn" type="button" disabled>撤销</button>
+            <button id="edit-reset" class="mini-btn" type="button" disabled>还原</button>
+          </div>
+        </div>
+
+        <div id="paint-palette-bar" class="paint-palette-bar" hidden>
+          <div class="paint-active">
+            <span id="active-brush-swatch" class="swatch"></span>
+            <strong id="active-brush-code">未选色</strong>
+            <select id="brush-all-select" class="brush-select" aria-label="从色卡选色"></select>
+          </div>
+          <div id="used-swatches" class="used-swatches" aria-label="当前已用色快捷选择"></div>
+        </div>
+
+        <div id="highlight-banner" class="highlight-banner" hidden>
+          <span id="highlight-label"></span>
+          <button id="highlight-clear" class="text-button" type="button">取消高亮</button>
+        </div>
+
+        <div id="compare-controls" class="compare-controls" hidden>
+          <label for="compare-slider">拖动对比原图与图纸</label>
+          <input id="compare-slider" type="range" min="0" max="100" value="50" />
+        </div>
+
         <div id="pattern-preview" class="pattern-preview">
           <p class="empty-state">图纸将在这里显示。</p>
         </div>
+        <p id="canvas-tip" class="form-hint">提示：点击下方材料表中的色号可高亮定位；切换到「点改画笔」可轻触单个豆格微调五官细节。</p>
+
         <div class="result-actions">
-          <button id="save-image" class="primary-button" type="button">保存图纸 PNG 到相册</button>
-          <p id="save-status" class="form-hint" aria-live="polite">图纸按原尺寸渲染；支持容器能力的环境可直接保存到相册。</p>
+          <button id="save-image" class="primary-button" type="button">保存高清图纸 PNG 到相册</button>
+          <p id="save-status" class="form-hint" aria-live="polite">导出始终为原尺寸高清图纸（不含临时高亮遮罩）；支持容器能力的环境可直接保存到相册。</p>
         </div>
+
         <div class="materials-block">
           <div class="materials-heading">
             <div>
-              <h3>材料清单</h3>
-              <p>可长按下方文本选择并复制。</p>
+              <h3>材料清单与一键合色</h3>
+              <p>点击行高亮该色；点击「并入近色」可快速消掉少量杂色。</p>
             </div>
             <span id="material-count" class="count-badge"></span>
           </div>
           <div class="table-wrap">
             <table id="material-table">
-              <thead><tr><th>色号</th><th>色值</th><th>用量</th></tr></thead>
+              <thead><tr><th>色号</th><th>色值</th><th>用量</th><th>操作</th></tr></thead>
               <tbody></tbody>
             </table>
+          </div>
+          <div class="materials-copy-row">
+            <button id="copy-materials" class="secondary-button" type="button">全选采购清单</button>
+            <span id="copy-status" class="form-hint inline-hint" aria-live="polite"></span>
           </div>
           <textarea id="materials-text" class="materials-text" readonly aria-label="材料清单文本"></textarea>
           <div class="materials-actions">
@@ -237,7 +408,7 @@
       </section>
     </main>
 
-    <footer class="footer">MirrorPin · 算法库 v0.3.0 · 图片与结果只留在当前设备</footer>
+    <footer id="footer-line" class="footer">MirrorPin · 算法内核 v0.6.0 · 图片与结果只留在当前设备</footer>
   </div>
 
   <script src="./assets/algo.js"></script>

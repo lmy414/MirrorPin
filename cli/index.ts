@@ -7,7 +7,8 @@ import type { RgbaImage, Swatch, Grid } from '../src/core/types';
 import {
   MARD291,
   MARD221,
-  ALGORITHM_VERSION,
+  ALGORITHM_VERSION, BOARD_PRESETS, DEFAULT_SCENE, resolveQualityProfile, resolveSceneProfile, type QualityProfileId,
+  resolveBoardSize, type SceneId, type BoardSpec, type BoardDimensions, type CompositionOptions, type ScaleKind,
   generatePatternBead,
 } from '../src/index';
 import { renderPatternPng, countGridMaterials } from '../src/render/node';
@@ -29,17 +30,22 @@ const HELP = `MirrorPin ${VERSION} — 拼豆图纸生成工具
   --blur <sigma>          兼容旧别名；显式时启用高斯平滑并覆盖 --smooth（无默认 sigma）
   --no-blur               兼容旧别名；显式时关闭平滑
   --colors <n>            预处理降色数（0=不降色），默认 0
-  --no-crop               关闭透明通道裁剪
-  --max-colors <n>        最终色号上限（不限制则省略）
+  --scene <name>          illustration（自动插画，默认）、detailed、cartoon 或 photo
+  --quality <name>        standard（默认）、less 或 minimal
+  --board-size <WxH>      预设 ${Object.keys(BOARD_PRESETS).join('、')}，也可输入自定义宽高
+  --composition <mode>    contain（完整放入，默认）或 cover（居中铺满）
+  --crop-rect <x,y,w,h>   解码后原图的整数像素框，选择后按 composition 放入
+  --no-crop               保留完整原图（兼容旧参数）
+  --max-colors <n>        最终色号上限（默认随场景，0 取消上限）
   --min-beads <n>         稀有色合并：用量 < n 的色号并入邻近色（0=不合并）
   --remove-bg <none|flood> 源图阶段安全置信度背景 flood，默认 none
   --despeckle             清理 <2 格的杂点
   --dither                抖动（照片渐变用，会导致色号增多）
   --board <n>             板界线间隔，默认 29
-  --smooth <kind>         保边平滑（默认 guided）：none/gauss/guided/l0/l0soft
+  --smooth <kind>         保边平滑（显式覆盖场景设置）：none/gauss/guided/l0/l0soft
   --smooth-sigma <n>      gauss/L0/Guided 参数（默认 1/0.02/100）
-  --scale <kind>          降采样算法（默认 area）：area/box/dpid
-  --spatial-strength <n>  空间平滑强度，默认 0.35
+  --scale <kind>          降采样算法（覆盖场景设置）：adaptive/detail/contour/area/box/dpid
+  --spatial-strength <n>  空间平滑强度，覆盖场景设置
   --spatial-top-k <n>     每格候选色数量，默认 8
   --cleanup-size <n>      小区域清理上限，默认 2
   --no-spatial            关闭空间优化，使用兼容逐格匹配
@@ -100,6 +106,11 @@ export interface ConvertArgs {
   /** @default 0 — 0=不降色 */
   colors: number;
   crop: boolean;
+  scene?: SceneId;
+  quality?: QualityProfileId;
+  boardSize?: BoardSpec;
+  customBoard?: BoardDimensions;
+  composition?: CompositionOptions;
   maxColors?: number;
   /** 稀有色合并阈值：用量低于该值的色号并入邻近色（0=关） */
   minBeads: number;
@@ -112,9 +123,9 @@ export interface ConvertArgs {
   legend: boolean;
   smooth: 'none' | 'gauss' | 'guided' | 'l0' | 'l0soft';
   smoothSigma?: number;
-  scale: 'area' | 'box' | 'dpid';
+  scale: ScaleKind;
   spatial: boolean;
-  spatialStrength: number;
+  spatialStrength?: number;
   spatialTopK: number;
   cleanupSize: number;
   /** 色卡：mard291（默认，含扩展）| mard221（标准 A-H/M） */
@@ -123,21 +134,22 @@ export interface ConvertArgs {
 }
 
 export function parseArgs(argv: string[]): ConvertArgs {
+  const defaults = resolveSceneProfile();
   const a: ConvertArgs = {
     input: '',
     output: '',
     maxSide: 64,
     blur: undefined as unknown as number | false,
     colors: 0,
-    crop: true,
+    crop: false,
+    scene: DEFAULT_SCENE,
     removeBg: 'none',
     despeckle: false,
     dither: false,
     board: 29,
-    smooth: 'guided',
-    scale: 'area',
+    smooth: defaults.smooth,
+    scale: defaults.scale,
     spatial: true,
-    spatialStrength: 0.35,
     spatialTopK: 8,
     cleanupSize: 2,
     legend: true,
@@ -168,11 +180,45 @@ export function parseArgs(argv: string[]): ConvertArgs {
       case '--colors':
         a.colors = parseNonNegativeInt(next(), '--colors');
         break;
+      case '--scene': {
+        const scene = next() as SceneId;
+        if (!scene) throw new Error('--scene 缺少取值');
+        resolveSceneProfile(scene);
+        a.scene = scene;
+        break;
+      }
+      case '--quality': {
+        const quality = next();
+        if (quality !== 'standard' && quality !== 'less' && quality !== 'minimal') throw new Error('--quality 需为 standard、less 或 minimal');
+        a.quality = quality;
+        break;
+      }
+      case '--board-size': {
+        const spec = next() as BoardSpec;
+        const dimensions = /^(\d+)x(\d+)$/.exec(spec);
+        if (!dimensions) throw new Error('--board-size 板规应为 宽x高');
+        a.boardSize = Object.prototype.hasOwnProperty.call(BOARD_PRESETS, spec) ? spec : undefined;
+        a.customBoard = a.boardSize ? undefined : resolveBoardSize(undefined, { w: Number(dimensions[1]), h: Number(dimensions[2]) });
+        break;
+      }
+      case '--composition': {
+        const mode = next();
+        if (mode !== 'contain' && mode !== 'cover') throw new Error('--composition 必须为 contain 或 cover');
+        a.composition = { ...a.composition, mode };
+        break;
+      }
+      case '--crop-rect': {
+        const raw = next() ?? '';
+        if (!/^\d+,\d+,[1-9]\d*,[1-9]\d*$/.test(raw)) throw new Error('--crop-rect 必须为 x,y,w,h 像素框');
+        const [x, y, width, height] = raw.split(',').map(Number) as [number, number, number, number];
+        a.composition = { mode: 'contain', ...a.composition, crop: { x, y, width, height } };
+        break;
+      }
       case '--no-crop':
         a.crop = false;
         break;
       case '--max-colors':
-        a.maxColors = parsePositiveInt(next(), '--max-colors');
+        a.maxColors = parseNonNegativeInt(next(), '--max-colors');
         break;
       case '--min-beads':
         a.minBeads = parseNonNegativeInt(next(), '--min-beads');
@@ -211,7 +257,7 @@ export function parseArgs(argv: string[]): ConvertArgs {
       }
       case '--scale': {
         const v = (next() ?? '').toLowerCase();
-        if (v !== 'area' && v !== 'box' && v !== 'dpid') throw new Error(`--scale 非法取值: ${v}（可选 area/box/dpid）`);
+        if (v !== 'area' && v !== 'box' && v !== 'dpid' && v !== 'contour' && v !== 'detail' && v !== 'adaptive') throw new Error(`--scale 非法取值: ${v}（可选 adaptive/detail/contour/area/box/dpid）`);
         a.scale = v as typeof a.scale;
         break;
       }
@@ -259,6 +305,11 @@ export function parseArgs(argv: string[]): ConvertArgs {
         break;
     }
   }
+  if (a.composition?.mode === 'cover' && !a.boardSize && !a.customBoard) throw new Error('cover 需要 --board-size 指定目标板规');
+  const scene = resolveSceneProfile(a.scene);
+  if (a.quality && !argv.includes('--min-beads')) a.minBeads = resolveQualityProfile(a.quality, a.scene).minBeads ?? 0;
+  if (!argv.includes('--smooth')) a.smooth = scene.smooth;
+  if (!argv.includes('--scale')) a.scale = scene.scale;
   if (unknown.length) throw new Error(`未知参数: ${unknown.join(' ')}`);
   if (!a.input) throw new Error('缺少输入图片路径');
   if (!a.output && !a.materials) throw new Error('缺少输出路径，请用 -o 指定输出 PNG 或 --materials 指定清单');
@@ -271,6 +322,10 @@ export async function convert(img: RgbaImage, args: ConvertArgs, render: (g: Gri
   const grid = generatePatternBead(img, {
     palette: palette as readonly Swatch[],
     maxSide: args.maxSide,
+    fixed: args.boardSize || args.customBoard ? resolveBoardSize(args.boardSize, args.customBoard) : undefined,
+    scene: args.scene,
+    quality: args.quality,
+    composition: args.composition,
     colorQuantize: { colors: args.colors },
     cropToSubject: args.crop,
     removeBg: args.removeBg,
@@ -293,7 +348,7 @@ export async function convert(img: RgbaImage, args: ConvertArgs, render: (g: Gri
     scale: args.scale,
     spatial: {
       enabled: args.spatial,
-      smoothness: args.spatialStrength,
+      ...(args.spatialStrength === undefined ? {} : { smoothness: args.spatialStrength }),
       topK: args.spatialTopK,
       cleanupMaxSize: args.cleanupSize,
     },

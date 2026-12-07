@@ -173,10 +173,10 @@ describe('Task 8 unified generation pipeline', () => {
     expect(diagnostics.stageOrder).toBeUndefined();
   });
 
-  it('uses direct resample accounting and reports the actual direct call', () => {
+  it('uses fit resample accounting when the fixed board has padding', () => {
     const resampleEvents: string[] = [];
     generatePatternBead(image, { fixed: { w: 8, h: 6 }, fill: false, cropToSubject: false, smooth: 'none', spatial: { enabled: false }, onResample: (event) => resampleEvents.push(event.phase) });
-    expect(resampleEvents).toEqual(['direct']);
+    expect(resampleEvents).toEqual(['fit']);
   });
 
   it('exposes one shared operation budget with real cleanup and color counts', () => {

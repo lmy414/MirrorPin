@@ -3,13 +3,14 @@
 // - 高级（折叠）：平滑/降采样/限色/抖动/阈值/渲染像素值
 
 import type { ColorQuantizeOptions, RgbaImage, Grid, PipelineDiagnostics } from './core/types';
-import { DEFAULT_GENERATION_OPTIONS } from './core/options';
+import type { CompositionOptions } from './core/composition';
+import { DEFAULT_SCENE, type SceneId, type QualityProfileId } from './product-profiles';
 import { generatePatternBead, type SmoothKind, type ScaleKind, type ProgressHook } from './beadpattern/core';
 import type { SpatialQuantizeOptions } from './core/types';
 import { MARD291, MARD221 } from './palettes/mard291';
-import { BOARD_PRESETS, type BoardSpec } from './board-presets';
+import { resolveBoardSize, type BoardSpec, type BoardDimensions } from './board-presets';
 
-export { BOARD_PRESETS, type BoardSpec } from './board-presets';
+export { BOARD_PRESETS, MAX_CUSTOM_BOARD_CELLS, resolveBoardSize, type BoardSpec, type BoardDimensions } from './board-presets';
 export type PaletteId = 'mard291' | 'mard221';
 
 export interface BoardAdvancedOptions {
@@ -19,7 +20,7 @@ export interface BoardAdvancedOptions {
   colors?: number;
   /** 保边平滑。 */
   smooth?: SmoothKind;
-  /** L0 的 λ，默认 0.02；clean 产品默认 smooth=guided。 */
+  /** L0 的 λ，默认 0.02。 */
   smoothLambda?: number;
   /** gauss 的 σ，默认 1 */
   smoothSigma?: number;
@@ -31,7 +32,7 @@ export interface BoardAdvancedOptions {
   scale?: ScaleKind;
   /** DPID 的 λ；0 退化为 area。 */
   dpidLambda?: number;
-  /** 限色上限（不暴露限色时为 undefined），仅在同时有明确 UI 时使用 */
+  /** 最终色号上限；省略时沿用场景值，0 取消上限。 */
   maxColors?: number;
   /** 是否抖动，默认 false；与 clean spatial 模式互斥。 */
   dither?: boolean;
@@ -47,16 +48,20 @@ export interface BoardAdvancedOptions {
   renderBoard?: number;
 }
 
-export interface TopLevelOptions {
-  /** 板子规格，必填 */
-  board: BoardSpec;
+export type TopLevelOptions = ({ board: BoardSpec; customBoard?: BoardDimensions } | { board?: BoardSpec; customBoard: BoardDimensions }) & {
   /** 色卡，默认 mard221（标准色） */
   palette?: PaletteId;
   /** 稀有色合并阈值（用量 < minBeads 的色号并入邻近色），默认 0=不合并，前端可暴露为“无/5/10”三档 */
   minBeads?: number;
   /** 是否在源图阶段用安全置信度 flood 构建前景 mask，默认 false */
   removeBg?: boolean;
-  /** 主体透明裁剪，默认 true（前端不暴露） */
+  /** 默认完整居中放入。传入 composition 时优先于旧版 cropToSubject。 */
+  composition?: CompositionOptions;
+  /** 人物插画（默认）、Q版简笔画或写实照片。 */
+  scene?: SceneId;
+  /** 在所选场景内进一步收紧用色，默认 standard。 */
+  quality?: QualityProfileId;
+  /** 兼容旧调用：显式 true 时收紧到前景包围框，默认 false。 */
   cropToSubject?: boolean;
   /** 高级设置（默认折叠，置空则取内部最优默认） */
   advanced?: BoardAdvancedOptions;
@@ -77,17 +82,20 @@ export interface BoardGenerationRuntime {
 
 /** 顶层生成：一次设置一次导出，高级设置默认折叠。 */
 export function generateForBoard(img: RgbaImage, opts: TopLevelOptions, runtime: BoardGenerationRuntime = {}): GenerateResult {
-  const spec = BOARD_PRESETS[opts.board];
-  if (!spec) throw new Error(`未知板规: ${opts.board}`);
+  const spec = resolveBoardSize(opts.board, opts.customBoard);
   const palette = opts.palette === 'mard291' ? MARD291 : MARD221;
+  const scene = opts.scene ?? DEFAULT_SCENE;
+  const diagnostics = runtime.diagnostics ?? {};
   const a = opts.advanced;
   const colorQuantize = a?.colorQuantize ?? (a?.colors === undefined ? undefined : { colors: a.colors });
   const grid = generatePatternBead(img, {
     fixed: { w: spec.w, h: spec.h },
-    fill: true,
-    cropToSubject: opts.cropToSubject ?? true,
+    composition: opts.composition,
+    scene,
+    cropToSubject: opts.cropToSubject,
     palette,
-    minBeads: opts.minBeads ?? DEFAULT_GENERATION_OPTIONS.minBeads,
+    quality: opts.quality,
+    minBeads: opts.minBeads,
     profile: 'clean',
     smooth: a?.smooth,
     smoothLambda: a?.smoothLambda,
@@ -103,11 +111,10 @@ export function generateForBoard(img: RgbaImage, opts: TopLevelOptions, runtime:
     backgroundTolerance: a?.backgroundTolerance,
     removeBg: opts.removeBg ? 'flood' : 'none',
     colorQuantize,
-    diagnostics: runtime.diagnostics,
+    diagnostics,
     onProgress: runtime.onProgress,
     shouldCancel: runtime.shouldCancel,
   });
 
-  const ok = grid.cols === spec.w && grid.rows === spec.h;
-  return { grid, mode: ok ? 'cropped-and-filled' : 'auto-fit', diagnostics: runtime.diagnostics };
+  return { grid, mode: opts.composition?.mode === 'cover' ? 'cropped-and-filled' : 'auto-fit', diagnostics };
 }

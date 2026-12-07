@@ -1,4 +1,5 @@
 import type { AlphaPolicy, RgbaImage } from './types';
+import type { ImageRect } from './composition';
 import { resolveAlphaPolicy } from './options';
 import { ciede2000, srgbToLab, type Lab } from '../beadpattern/ciede2000';
 
@@ -141,28 +142,26 @@ export function cropImageAndMaskToSubject(
 ): ImageMaskPair {
   validatePair(image, mask);
   if (!Number.isInteger(pad) || pad < 0) throw new Error('pad 必须为非负整数');
-  let x0 = image.width;
-  let y0 = image.height;
+  const rect = foregroundBounds(mask);
+  if (!rect) return { image, mask };
+  return cropImageAndMaskRect(image, mask, rect.x - pad, rect.y - pad, rect.x + rect.width + pad, rect.y + rect.height + pad);
+}
+
+export function foregroundBounds(mask: ForegroundMask): ImageRect | undefined {
+  let x0 = mask.width;
+  let y0 = mask.height;
   let x1 = -1;
   let y1 = -1;
   for (let pixel = 0; pixel < mask.coverage.length; pixel++) {
     if (mask.coverage[pixel]! < 128 / 255) continue;
-    const x = pixel % image.width;
-    const y = (pixel - x) / image.width;
+    const x = pixel % mask.width;
+    const y = (pixel - x) / mask.width;
     if (x < x0) x0 = x;
     if (x > x1) x1 = x;
     if (y < y0) y0 = y;
     if (y > y1) y1 = y;
   }
-  if (x1 < 0) return { image, mask };
-  return cropImageAndMaskRect(
-    image,
-    mask,
-    Math.max(0, x0 - pad),
-    Math.max(0, y0 - pad),
-    Math.min(image.width, x1 + 1 + pad),
-    Math.min(image.height, y1 + 1 + pad),
-  );
+  return x1 < 0 ? undefined : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
 export function cropImageAndMaskToAspect(
@@ -172,39 +171,32 @@ export function cropImageAndMaskToAspect(
   targetHeight: number,
 ): ImageMaskPair {
   validatePair(image, mask);
+  const rect = aspectCropRect(mask, targetWidth, targetHeight);
+  return cropImageAndMaskRect(image, mask, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+}
+
+export function aspectCropRect(mask: ForegroundMask, targetWidth: number, targetHeight: number): ImageRect {
   requirePositiveFinite('targetWidth', targetWidth);
   requirePositiveFinite('targetHeight', targetHeight);
   const target = targetWidth / targetHeight;
-  const current = image.width / image.height;
-  if (Math.abs(target - current) < 1e-12) return { image, mask };
+  const current = mask.width / mask.height;
+  if (Math.abs(target - current) < 1e-12) return { x: 0, y: 0, width: mask.width, height: mask.height };
 
-  let minX = image.width;
-  let minY = image.height;
-  let maxX = -1;
-  let maxY = -1;
-  for (let pixel = 0; pixel < mask.coverage.length; pixel++) {
-    if (mask.coverage[pixel]! < 128 / 255) continue;
-    const x = pixel % image.width;
-    const y = (pixel - x) / image.width;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const cx = maxX >= 0 ? (minX + maxX) / 2 : (image.width - 1) / 2;
-  const cy = maxY >= 0 ? (minY + maxY) / 2 : (image.height - 1) / 2;
+  const bounds = foregroundBounds(mask) ?? { x: 0, y: 0, width: mask.width, height: mask.height };
+  const cx = bounds.x + (bounds.width - 1) / 2;
+  const cy = bounds.y + (bounds.height - 1) / 2;
   let width: number;
   let height: number;
   if (target > current) {
-    width = image.width;
+    width = mask.width;
     height = Math.max(1, Math.round(width / target));
   } else {
-    height = image.height;
+    height = mask.height;
     width = Math.max(1, Math.round(height * target));
   }
-  const x0 = Math.round(Math.min(Math.max(cx - (width - 1) / 2, 0), image.width - width));
-  const y0 = Math.round(Math.min(Math.max(cy - (height - 1) / 2, 0), image.height - height));
-  return cropImageAndMaskRect(image, mask, x0, y0, x0 + width, y0 + height);
+  const x0 = Math.round(Math.min(Math.max(cx - (width - 1) / 2, 0), mask.width - width));
+  const y0 = Math.round(Math.min(Math.max(cy - (height - 1) / 2, 0), mask.height - height));
+  return { x: x0, y: y0, width, height };
 }
 
 export function cropImageAndMaskRect(
@@ -225,15 +217,13 @@ export function cropImageAndMaskRect(
   y1 = Math.max(y0 + 1, Math.min(image.height, y1));
   const width = x1 - x0;
   const height = y1 - y0;
+  if (width === image.width && height === image.height) return { image, mask };
   const data = new Uint8ClampedArray(width * height * 4);
   const coverage = new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const sourcePixel = (y + y0) * image.width + x + x0;
-      const targetPixel = y * width + x;
-      data.set(image.data.subarray(sourcePixel * 4, sourcePixel * 4 + 4), targetPixel * 4);
-      coverage[targetPixel] = mask.coverage[sourcePixel]!;
-    }
+    const start = (y + y0) * image.width + x0;
+    data.set(image.data.subarray(start * 4, (start + width) * 4), y * width * 4);
+    coverage.set(mask.coverage.subarray(start, start + width), y * width);
   }
   return {
     image: { width, height, data },

@@ -25,7 +25,7 @@ await build({
   format: 'iife',
   globalName: 'MirrorPinAlgo',
   platform: 'browser',
-  target: 'es2020',
+  target: ['es2017', 'chrome61'],
   sourcemap: false,
   outfile: path.join(assets, 'algo.js'),
   logLevel: 'info',
@@ -36,16 +36,31 @@ await build({
   bundle: true,
   format: 'iife',
   platform: 'browser',
-  target: 'es2020',
+  target: ['es2017', 'chrome61'],
   sourcemap: false,
   outfile: path.join(assets, 'algo.worker.js'),
   logLevel: 'info',
 });
 
 const psQuote = (value) => "'" + value.replaceAll("'", "''") + "'";
+const psStaging = psQuote(staging);
+const psZip = psQuote(zip);
 execFileSync('powershell.exe', [
   '-NoProfile', '-NonInteractive', '-Command',
-  `$ErrorActionPreference = "Stop"; Compress-Archive -Path (Join-Path ${psQuote(staging)} "*") -DestinationPath ${psQuote(zip)} -Force`,
+  [
+    '$ErrorActionPreference = "Stop";',
+    'Add-Type -AssemblyName System.IO.Compression;',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
+    `$staging = ${psStaging}; $zip = ${psZip};`,
+    'if (Test-Path $zip) { Remove-Item $zip -Force; }',
+    '$archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create);',
+    'try {',
+    '  Get-ChildItem -LiteralPath $staging -Recurse -File | ForEach-Object {',
+    '    $entryName = $_.FullName.Substring($staging.Length + 1).Replace("\\", "/");',
+    '    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null;',
+    '  }',
+    '} finally { $archive.Dispose(); }',
+  ].join(' '),
 ], { stdio: 'inherit' });
 
 console.log(`活动小工具已打包: ${zip}`);

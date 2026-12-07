@@ -211,10 +211,10 @@ describe('cropToSubject / generatePatternBead', () => {
     expect(generatePatternBead(polluted, options).cells).toEqual(generatePatternBead(clean, options).cells);
   });
 
-  it('generateForBoard 默认使用 guided 并与显式 guided 接线一致', () => {
+  it('generateForBoard 插画档默认关闭源图平滑', () => {
     const img = makeImage(18, 12, (x, y) => [x * 10, y * 15, 100, 255]);
     const implicit = generateForBoard(img, { board: '52x52', cropToSubject: false });
-    const explicit = generateForBoard(img, { board: '52x52', cropToSubject: false, advanced: { smooth: 'guided' } });
+    const explicit = generateForBoard(img, { board: '52x52', cropToSubject: false, advanced: { smooth: 'none' } });
     expect(implicit.grid.cells).toEqual(explicit.grid.cells);
   });
 

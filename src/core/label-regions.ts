@@ -32,7 +32,7 @@ export interface SpatialColorDiagnostics {
 export interface SpatialColorResult { labels: Uint16Array; diagnostics: SpatialColorDiagnostics }
 
 interface Context {
-  width: number; height: number; labs: Lab[]; targets: Array<Lab | undefined>; dataCosts: Float64Array;
+  width: number; height: number; labs: Lab[]; targets: Array<Lab | undefined>; candidates: PaletteCandidates;
 }
 interface CleanupPolicy { maxRegionSize: number; confidence: number; area2Confidence: number; smoothness: number; edgeSigma: number; strongEdgeThreshold: number; maxPasses: number }
 export interface SharedOperationBudget { limit: number; count: number; attempted: number }
@@ -120,12 +120,23 @@ export function cleanupSpatialLabels(samples: GridSamples, candidates: PaletteCa
   const maxOperations = options.maxOperations === undefined ? deriveOperationBudget(samples, labels, { maxPasses: policy.maxPasses }) : integerAtLeast(options.maxOperations, 1, 'maxOperations');
   if (options.maxOperations !== undefined && options.maxOperations < 2) throw new Error('maxOperations 操作预算过小');
   const budget: OperationBudget = options.operationBudget ?? createOperationBudget(maxOperations);
+  const ownership = samples.regionIds;
+  const sourceSizes = new Map<number, number>();
+  if (ownership) for (let p = 0; p < labels.length; p++) {
+    if (validCell(samples, p)) sourceSizes.set(ownership[p]!, (sourceSizes.get(ownership[p]!) ?? 0) + 1);
+  }
   const singletonCellsBefore = beforeRegions.filter((r) => r.isSingleton).map((r) => r.cells[0]!); const acceptedEnergyDeltas: number[] = [];
   let passes = 0; let changedRegions = 0; let rejectedChanges = 0;
   for (; passes < policy.maxPasses; passes++) {
     let changed = false;
     for (const region of analyzeLabelRegions(samples, candidates, palette, labels)) {
       if (!eligibleRegion(region, policy)) continue;
+      if (ownership) {
+        const owners = new Set(region.cells.map(p => ownership[p]!));
+        let size = 0;
+        for (const id of owners) size += sourceSizes.get(id)!;
+        if (size !== region.area) continue;
+      }
       const replacement = chooseAdjacentReplacement(samples, context, palette, labels, region, policy, budget);
       if (replacement === undefined) continue;
       const delta = componentDelta(samples, context, palette, labels, region.cells, replacement, policy.smoothness, policy.edgeSigma, budget);
@@ -214,6 +225,21 @@ function chooseAdjacentReplacement(samples: GridSamples, context: Context, palet
   return best;
 }
 
+/** A projected source region can occupy disconnected beads, for example
+ * when a narrow bridge falls between centers. Budget moves keep them together. */
+function budgetRegions(samples: GridSamples, candidates: PaletteCandidates, palette: readonly Swatch[], labels: Uint16Array) {
+  if (!samples.regionIds) return analyzeLabelRegions(samples, candidates, palette, labels);
+  const groups = new Map<number, { label: number; cells: number[] }>();
+  for (let p = 0; p < labels.length; p++) {
+    if (!validCell(samples, p)) continue;
+    const id = samples.regionIds[p]!;
+    const group = groups.get(id);
+    if (group) group.cells.push(p);
+    else groups.set(id, { label: labels[p]!, cells: [p] });
+  }
+  return [...groups.values()];
+}
+
 function removeRareDynamically(samples: GridSamples, candidates: PaletteCandidates, palette: readonly Swatch[], labels: Uint16Array, minBeads: number, smoothness: number, edgeSigma: number, context: Context, removed: number[], deltas: number[], budget: OperationBudget): { progress: Array<[number, number]>; fallbacks: number; operations: number } {
   const seen = new Set<string>(); const progress: Array<[number, number]> = []; let fallbacks = 0; let operations = 0;
   for (;;) {
@@ -221,8 +247,9 @@ function removeRareDynamically(samples: GridSamples, candidates: PaletteCandidat
     if (!rare.length) return { progress, fallbacks, operations };
     const before = rareMetric(counts, minBeads);
     let best: { labels: Uint16Array; source: number; delta: number; metric: [number, number]; fallback: boolean } | undefined;
+    const regions = budgetRegions(samples, candidates, palette, labels);
     for (const source of rare) {
-      for (const region of analyzeLabelRegions(samples, candidates, palette, labels).filter((r) => r.label === source)) {
+      for (const region of regions.filter((r) => r.label === source)) {
         const adjacent = adjacentChoices(samples, labels, region.cells).filter((choice) => choice !== source);
         const adjacentProgress: Array<{ labels: Uint16Array; choice: number; delta: number; metric: [number, number] }> = [];
         for (const choice of adjacent) {
@@ -263,7 +290,7 @@ function removeRareDynamically(samples: GridSamples, candidates: PaletteCandidat
 function chooseColorRemoval(samples: GridSamples, candidates: PaletteCandidates, palette: readonly Swatch[], labels: Uint16Array, smoothness: number, edgeSigma: number, context: Context, budget: OperationBudget): { labels: Uint16Array; removed: number; delta: number; operations: number } | undefined {
   const used = usedLabels(samples, labels); if (used.length <= 1) return undefined;
   let best: { labels: Uint16Array; removed: number; delta: number; contact: number; useCount: number; operations: number } | undefined;
-  const regions = analyzeLabelRegions(samples, candidates, palette, labels);
+  const regions = budgetRegions(samples, candidates, palette, labels);
   for (const removed of used) {
     const next = new Uint16Array(labels); let possible = true; let totalDelta = 0;
     for (const region of regions.filter((r) => r.label === removed)) {
@@ -298,7 +325,7 @@ function sameMetric(a: [number, number], b: [number, number]): boolean { return 
 function componentDelta(samples: GridSamples, context: Context, palette: readonly Swatch[], labels: Uint16Array, cells: number[], replacement: number, smoothness: number, edgeSigma: number, budget?: OperationBudget): number {
   if (budget) consume(budget, 'evaluation');
   let delta = 0; const owned = new Set(cells);
-  for (const cell of cells) delta += dataCost(context, palette.length, replacement, cell) - dataCost(context, palette.length, labels[cell]!, cell);
+  for (const cell of cells) delta += dataCost(context, replacement, cell) - dataCost(context, labels[cell]!, cell);
   for (const cell of cells) for (const n of neighbors(context.width, context.height, cell)) if (validCell(samples, n) && !owned.has(n)) {
     delta += pairCost(samples, cell, n, replacement, labels[n]!, smoothness, edgeSigma) - pairCost(samples, cell, n, labels[cell]!, labels[n]!, smoothness, edgeSigma);
   }
@@ -307,13 +334,15 @@ function componentDelta(samples: GridSamples, context: Context, palette: readonl
 function computeEnergy(samples: GridSamples, context: Context, palette: readonly Swatch[], labels: Uint16Array, smoothness: number, edgeSigma: number): number {
   let energy = 0;
   for (let p = 0; p < labels.length; p++) {
-    if (validCell(samples, p)) energy += dataCost(context, palette.length, labels[p]!, p);
+    if (validCell(samples, p)) energy += dataCost(context, labels[p]!, p);
     const x = p % context.width; if (x + 1 < context.width && validCell(samples, p) && validCell(samples, p + 1)) energy += pairCost(samples, p, p + 1, labels[p]!, labels[p + 1]!, smoothness, edgeSigma);
     if (p + context.width < labels.length && validCell(samples, p) && validCell(samples, p + context.width)) energy += pairCost(samples, p, p + context.width, labels[p]!, labels[p + context.width]!, smoothness, edgeSigma);
   }
   return energy;
 }
-function dataCost(context: Context, paletteLength: number, label: number, pixel: number): number { return context.dataCosts[pixel * paletteLength + label]!; }
+function dataCost(context: Context, label: number, pixel: number): number {
+  return ciede2000(context.targets[pixel]!, context.labs[label]!);
+}
 function pairCost(samples: GridSamples, a: number, b: number, labelA: number, labelB: number, smoothness: number, edgeSigma: number): number { return labelA === labelB ? 0 : smoothness * Math.exp(-0.5 * (edgeBetween(samples, a, b) / edgeSigma) ** 2); }
 function edgeBetween(samples: GridSamples, a: number, b: number): number { return Math.abs(a - b) === 1 ? samples.edgeX[Math.min(a, b)]! : samples.edgeY[Math.min(a, b)]!; }
 function nearestUsedColor(context: Context, palette: readonly Swatch[], source: number, counts: Map<number, number>): number | undefined {
@@ -330,8 +359,16 @@ function nearestUsedColor(context: Context, palette: readonly Swatch[], source: 
   return best;
 }
 function labelScores(context: Context, paletteLength: number, label: number, pixel: number) {
-  const actual = dataCost(context, paletteLength, label, pixel); let best = Infinity; let second = Infinity;
-  for (let i = 0; i < paletteLength; i++) { const cost = dataCost(context, paletteLength, i, pixel); if (cost < best) { second = best; best = cost; } else if (cost < second) second = cost; }
+  const actual = dataCost(context, label, pixel);
+  const { candidates } = context;
+  const start = pixel * candidates.topK;
+  const bestLabel = candidates.labels[start]!;
+  const best = dataCost(context, bestLabel, pixel);
+  let second = Infinity;
+  if (candidates.topK > 1) second = dataCost(context, candidates.labels[start + 1]!, pixel);
+  else for (let i = 0; i < paletteLength; i++) {
+    if (i !== bestLabel) second = Math.min(second, dataCost(context, i, pixel));
+  }
   return { penalty: actual, margin: Number.isFinite(second) ? Math.max(0, second - best) : 0, confidence: 1 / (1 + Math.max(0, actual - best)) };
 }
 function adjacentChoices(samples: GridSamples, labels: Uint16Array, cells: number[]): number[] { const owned = new Set(cells); const out: number[] = []; const seen = new Set<number>(); for (const cell of cells) for (const n of neighbors(samples.width, samples.height, cell)) if (validCell(samples, n) && !owned.has(n) && !seen.has(labels[n]!)) { seen.add(labels[n]!); out.push(labels[n]!); } return out; }
@@ -355,7 +392,7 @@ function validateInputs(samples: GridSamples, candidates: PaletteCandidates, pal
   const count = samples.width * samples.height; if (samples.linearRgb.length !== count * 3 || samples.coverage.length !== count || samples.variance.length !== count || samples.edgeX.length !== count || samples.edgeY.length !== count) throw new Error('GridSamples 数组长度不匹配');
   if (labels.length !== count) throw new Error('labels 数组长度不匹配'); if (!palette.length || palette.length > 65535) throw new Error('色板长度非法');
   if (!Number.isInteger(candidates.topK) || candidates.topK < 1 || candidates.topK > palette.length || candidates.labels.length !== count * candidates.topK || candidates.costs.length !== count * candidates.topK || candidates.bestMargin.length !== count) throw new Error('候选数组长度或 topK 非法');
-  const labs = palette.map((swatch) => srgbToLab(hexToRgb(swatch.hex))); const targets: Array<Lab | undefined> = new Array(count); const dataCosts = new Float64Array(count * palette.length);
+  const labs = palette.map((swatch) => srgbToLab(hexToRgb(swatch.hex))); const targets: Array<Lab | undefined> = new Array(count);
   for (let p = 0; p < count; p++) {
     const coverage = samples.coverage[p]!; if (!Number.isFinite(coverage) || coverage < 0 || coverage > 1 || !Number.isFinite(samples.variance[p]!) || samples.variance[p]! < 0 || !Number.isFinite(samples.edgeX[p]!) || samples.edgeX[p]! < 0 || !Number.isFinite(samples.edgeY[p]!) || samples.edgeY[p]! < 0) throw new Error(`GridSamples[${p}] 数值非法`);
     if (labels[p]! >= palette.length) throw new Error(`labels[${p}] 非法`);
@@ -372,7 +409,6 @@ function validateInputs(samples: GridSamples, candidates: PaletteCandidates, pal
       if (!Number.isFinite(value) || value < -1e-6 || value > 1 + 1e-6) throw new Error(`linearRgb[${i + channel}] 非法`);
     }
     const target = srgbToLab({ r: linearToSrgb(samples.linearRgb[i]!), g: linearToSrgb(samples.linearRgb[i + 1]!), b: linearToSrgb(samples.linearRgb[i + 2]!) }); targets[p] = target;
-    for (let label = 0; label < palette.length; label++) dataCosts[p * palette.length + label] = ciede2000(target, labs[label]!);
   }
-  return { width: samples.width, height: samples.height, labs, targets, dataCosts };
+  return { width: samples.width, height: samples.height, labs, targets, candidates };
 }

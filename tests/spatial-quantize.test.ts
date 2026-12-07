@@ -10,6 +10,9 @@ import {
   dpidResampleToGrid,
   generatePatternBead,
   validCell,
+  MARD291,
+  hexToRgb,
+  linearToSrgb,
   type GridSamples,
   type SpatialQuantizeOptions,
 } from '../src';
@@ -52,6 +55,20 @@ const baseOptions = {
 } as const;
 
 describe('top-K CIEDE2000 palette candidates', () => {
+  it('matches exhaustive top-eight search across the MARD lightness range and saturated hues', () => {
+    const colors = Array.from({ length: 64 }, (_, i): [number, number, number] =>
+      [Math.floor(i / 16) * 85, (Math.floor(i / 4) % 4) * 85, (i % 4) * 85]);
+    const input = samples(8, 8, colors);
+    const result = buildPaletteCandidates(input, MARD291, 8);
+    const labs = MARD291.map(s => srgbToLab(hexToRgb(s.hex)));
+    for (let p = 0; p < colors.length; p++) {
+      const channels = input.linearRgb.subarray(p * 3, p * 3 + 3);
+      const lab = srgbToLab({ r: linearToSrgb(channels[0]!), g: linearToSrgb(channels[1]!), b: linearToSrgb(channels[2]!) });
+      const exact = labs.map((color, i) => ({ i, cost: ciede2000(color, lab) }))
+        .sort((a, b) => a.cost - b.cost || (MARD291[a.i]!.code < MARD291[b.i]!.code ? -1 : 1)).slice(0, 8);
+      expect([...result.labels.subarray(p * 8, (p + 1) * 8)]).toEqual(exact.map(v => v.i));
+    }
+  });
   it('shares coverage threshold validity semantics at the exact boundary', () => {
     const input = samples(3, 1, [[0, 0, 0], [255, 0, 0], [255, 255, 255]], [0.499, 0.5, 1]);
     expect(validCell(input, 0)).toBe(false);
@@ -280,12 +297,12 @@ describe('deterministic edge-sensitive Potts/ICM optimization', () => {
     expect(dpidResampleToGrid(input, 1, 1, { lambda: 0 })).toEqual(areaResampleToGrid(input, 1, 1));
   });
 
-  it('uses one direct target-grid resample and describes it as direct', () => {
+  it('reports actual placement for a single target-grid resample', () => {
     const input = { width: 3, height: 2, data: new Uint8ClampedArray(3 * 2 * 4).fill(255) };
     for (const sizing of [{ maxSide: 2 }, { fixed: { w: 2, h: 2 }, fill: true }, { fixed: { w: 2, h: 2 }, fill: false }] as const) {
       const phases: string[] = [];
       generatePatternBead(input, { ...sizing, smooth: 'none', spatial: { enabled: false }, onResample: (event) => phases.push(event.phase) });
-      expect(phases).toEqual(['direct']);
+      expect(phases).toEqual(['fill' in sizing && !sizing.fill ? 'fit' : 'direct']);
     }
   });
 

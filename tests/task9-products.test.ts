@@ -20,8 +20,8 @@ describe('Task 9 product contracts', () => {
   it('uses clean CLI defaults and parses spatial controls', () => {
     const defaults = parseArgs(['in.png', '-o', 'out.png']);
     expect(defaults.colors).toBe(0);
-    expect(defaults.smooth).toBe('guided');
-    expect(defaults.scale).toBe('area');
+    expect(defaults.smooth).toBe('none');
+    expect(defaults.scale).toBe('adaptive');
     expect(defaults.spatial).toBe(true);
     expect(defaults.spatialTopK).toBe(8);
 
@@ -34,6 +34,6 @@ describe('Task 9 product contracts', () => {
 
   it('keeps source and package algorithm versions synchronized', () => {
     expect(ALGORITHM_VERSION).toBe(packageJson.version);
-    expect(ALGORITHM_VERSION).toBe('0.3.0');
+    expect(ALGORITHM_VERSION).toBe('0.6.0');
   });
 });

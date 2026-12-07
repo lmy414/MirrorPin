@@ -4,11 +4,12 @@ MirrorPin 把图片转换为可直接发布和采购的拼豆图纸：输出带�
 
 > **🌐 在线体验**：<https://mirrorpin.emaostudio.online/> — 浏览器本地生成，图片不上传，打开即用。
 
-## 0.3.0 重点
+## 0.6.0 生成内核
 
-- **统一干净模式**：弱 Guided 平滑 + 线性光、Alpha-aware 精确面积采样 + top-K MARD CIEDE2000 候选 + 边缘敏感 Potts/ICM 空间优化。
-- **减少无意义杂色**：低置信度小区域清理、空间感知 `minBeads`、能量感知 `maxColors`，避免全图盲目替换。
-- **保护真实细节**：强边缘、文字、一格线条、窄长结构和高置信度高光不会按普通孤点处理。
+- 固定板规默认完整放入，可选居中铺满或手动像素选区。预览与生成共用构图坐标。
+- 精细插画按强对比边缘两侧的源颜色落格。相近材质共用颜色，浅色底上的细线沿走向落格，紧凑高光和连续发束保留独立层次。
+- 重复或镜像的图案通过源图匹配后，共用一套像素轮廓和材料色号。若两侧眼睑不同，只有通过验证的局部结构会共用模板。
+- 默认人物档自动选择精细采样或平涂轮廓采样。人物、Q 版和照片的标准档色数上限分别为 96、32 和 80。
 - **统一 Alpha**：连续 coverage 用于颜色积分；`coverage >= 0.5`（等价于源 Alpha 阈值 128）才进入拼豆标签域；透明隐藏 RGB 不污染边缘。
 - **浏览器本地运行**：生成在 Web Worker 中执行，带真实阶段进度、取消、诊断和 stale-result 防护；图片处理和图纸生成均在浏览器本地完成。
 - **MARD 色卡**：内置 MARD 291 与标准 MARD 221。
@@ -58,21 +59,23 @@ node ./dist/cli.js <input> --materials <materials.csv> [选项]
 node ./dist/cli.js --help
 ```
 
-CLI 0.3.0 默认：`guided + area + spatial on + top-K 8`，预降色关闭，抖动关闭。
+CLI 默认按原图比例生成，使用人物插画场景。固定板规和手动选区可分别用 `--board-size 78x78` 和 `--crop-rect x,y,w,h` 指定。
 
 | 选项 | 默认 | 说明 |
 |---|---:|---|
+| `--scene <illustration\|detailed\|cartoon\|photo>` | illustration | 场景档位 |
+| `--composition <contain\|cover>` | contain | 完整放入或居中铺满 |
 | `--max-side <n>` | 64 | 网格最大边长 |
 | `--palette <mard291\|mard221>` | mard291 | 使用的 MARD 色卡 |
-| `--smooth <none\|gauss\|guided\|l0\|l0soft>` | guided | 源图保边平滑 |
-| `--scale <area\|box\|dpid>` | area | 目标网格采样；`box` 为 area 兼容名 |
+| `--smooth <none\|gauss\|guided\|l0\|l0soft>` | none | 源图保边平滑 |
+| `--scale <adaptive\|detail\|contour\|area\|box\|dpid>` | adaptive | 目标网格采样；`box` 为 area 兼容名 |
 | `--colors <n>` | 0 | 可选预降色，0 为关闭 |
-| `--spatial-strength <n>` | 0.35 | Potts 空间平滑强度 |
+| `--spatial-strength <n>` | 随场景 | Potts 空间平滑强度 |
 | `--spatial-top-k <n>` | 8 | 每格 CIEDE2000 候选数 |
 | `--cleanup-size <n>` | 2 | 低置信度小区域清理上限 |
 | `--no-spatial` | 关 | 关闭空间优化，使用兼容逐格匹配 |
 | `--min-beads <n>` | 0 | 空间分量级稀有色合并阈值 |
-| `--max-colors <n>` | 不限 | 最终色号预算 |
+| `--max-colors <n>` | 随场景 | 最终色号预算 |
 | `--remove-bg <none\|flood>` | none | 源图安全置信度背景 flood |
 | `--dither` | 关 | Floyd–Steinberg 风格分支；不可与 spatial 同开 |
 | `--no-legend` | 关 | 关闭 PNG 右侧内嵌材料清单 |
@@ -91,13 +94,15 @@ node ./dist/cli.js "./input.png" \
 ```text
 validate
 → source foreground/background mask
-→ mask-aware subject crop + aspect fill
+→ selected source rectangle + contain/cover layout
 → transparent RGB extension
 → optional Guided/Gauss/L0 smooth
 → optional deterministic pre-quantization
-→ linear-light Alpha-aware area/DPID sampling to GridSamples
+→ detail: source segmentation, hard edges, material tone clustering and geometry cleanup
+  contour/area/DPID: alpha-aware sampling to GridSamples
+→ detail/contour: phase-aligned templates for verified repeated motifs
 → top-K MARD CIEDE2000 candidates
-→ edge-sensitive deterministic Potts/ICM
+→ scene palette reduction + region-wise (detail) or cell-wise Potts/ICM
 → confidence-aware connected-component cleanup
 → energy-aware maxColors/minBeads
 → Grid + diagnostics
@@ -119,7 +124,7 @@ import {
 
 ## Webapp
 
-> 线上部署版（与仓库同版本）：**<https://mirrorpin.emaostudio.online/>**
+> 线上部署版：**<https://mirrorpin.emaostudio.online/>**
 
 在仓库根目录运行：
 
@@ -167,7 +172,21 @@ npm run acceptance -- --boards 52x52,78x78,104x104,78x52 --runs 3
 
 验收覆盖平坦区域杂色、边缘保留、细线还原和结果可复现性，并覆盖 52×52、78×78、104×104 与 78×52 板规。
 
-最近一次完整验收（2026-09-01）覆盖 20 个素材/板规案例，连续三次生成结果一致，全部质量检查通过。报告位于 `output/acceptance/2026-09-01T14-28-33-628Z/manifest.json`。
+0.4.0 的完整验收覆盖 20 个素材与板规组合，包含仓库自带的 `docs/assets/q13-source.png`。每个组合连续生成三次，结果一致。四类合成图的 80 项质量检查全部通过。复跑时可给验收命令加上 `--q13 docs/assets/q13-source.png --require-q13`。
+
+0.6.0 的验收目录为 `output/core-0.6.0-acceptance/`。八张 PNG 按原图、0.4.1、0.5.0 和 0.6.0 并排展示，附头部、双眼和配件的同位置特写。`metrics.json` 记录各版本的孤点、碎块占比、过渡灰格、材料色号、双眼镜像一致率和发顶高光连续性。
+
+交付目录含清理后的机甲原图和 `baselines/` 中两个已校验 SHA-256 的历史内核包。首次生成可用 `--source` 指定带框附件，用 `--v041`、`--v050` 提供历史 CJS 包。
+```bash
+npm run build
+node scripts/structure-acceptance.mjs
+npm run build:minitool
+npm run build:webapp
+python scripts/structure-worker-bench.py --browser edge --runs 5
+python scripts/structure-worker-bench.py --browser firefox --runs 5
+```
+
+Worker 验收需要 Pillow、Playwright 和对应的浏览器。上述命令在断网的 Edge 和 Firefox 中分别运行小工具和 Webapp 的 Worker，每组测量五次，每次输出均须与 Node 网格哈希一致。各浏览器的报告保留每次实测值，并将中位数和范围写回 `metrics.json`。
 
 ## 输出说明
 

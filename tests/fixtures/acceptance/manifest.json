@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "algorithmVersion": "0.3.0",
+  "algorithmVersion": "0.6.0",
   "fixtures": [
     { "id": "photo-noise", "kind": "synthetic", "semanticTruth": true },
     { "id": "flat-illustration", "kind": "synthetic", "semanticTruth": true },
@@ -9,5 +9,21 @@
     { "id": "q13", "kind": "local-real-image", "path": null, "semanticTruth": false, "committed": false }
   ],
   "boards": ["52x52", "78x78", "104x104", "78x52"],
+  "q13Reference": {
+    "version": "0.4.1",
+    "inputRGBASha256": "3ce655aa922301300634dcc0506b666f18e2e65981c2b15b66cee41ed11b93e5",
+    "canonicalGridSha256": {
+      "52x52": "85a4128d8826fcf5f18175d1f9fa7f31a7d034ef02e6cca795b891e64513c8a9",
+      "78x78": "185fa2f7ccee2a43c079d17de8713d33fa1db64714d582040cb3bf2b665172cc",
+      "104x104": "f25c3820bfc528dcbadea54ba29466e6f113509e657e21158923c9a85342a064",
+      "78x52": "8955cc36eb26dc7c35c3c513e6a5926d687fc90a556e87d3a1863b42ca7bf9ca"
+    },
+    "limited32GridSha256": {
+      "52x52": "1a9785d30ad08b9f0010f15ff4e6f065d81dedb46a2a7300683a577481d5da6b",
+      "78x78": "8df3f19c6f042aee700f5fdb8392e15660c1efc088b2a42e41b03320298c3b7f",
+      "104x104": "558008f580e00c771c947d95806d4a55286f7b63b2601084c8668012ad87aa18",
+      "78x52": "26499d2f2d6e06fe086bd400f4a1716917a74b49d261d8534fdb1331adcb1721"
+    }
+  },
   "determinismRuns": 3
 }

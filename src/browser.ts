@@ -2,7 +2,7 @@
 
 export { MARD291, MARD221, type MardSwatch } from './palettes/mard291';
 export { ALGORITHM_VERSION } from './version';
-export { QUALITY_PROFILES, resolveQualityProfile, type QualityProfileId, type QualityProfileOptions } from './product-profiles';
+export { SCENE_PROFILES, DEFAULT_SCENE, resolveSceneProfile, type SceneId, QUALITY_PROFILES, resolveQualityProfile, type QualityProfileId, type QualityProfileOptions } from './product-profiles';
 // MardSwatch 与 Swatch 同构，保留别名以兼容历史导入
 
 export type {
@@ -13,6 +13,8 @@ export type {
   ResolvedColorQuantizeOptions,
   SpatialQuantizeOptions,
   PipelineDiagnostics,
+  StructureDiagnostics,
+  NeutralToneGap,
   FragmentationSnapshot,
   Swatch,
   Cell,
@@ -46,6 +48,8 @@ export {
   type ImageMaskPair,
 } from './core/background';
 export {
+  contourResampleToGrid,
+  detailResampleToGrid,
   areaResampleToGrid,
   dpidResampleToGrid,
   fitResampleToGrid,
@@ -145,6 +149,9 @@ export {
 } from './core/acceptance-fixtures';
 export {
   BOARD_PRESETS,
+  MAX_CUSTOM_BOARD_CELLS,
+  resolveBoardSize,
+  type BoardDimensions,
   generateForBoard,
   type BoardAdvancedOptions,
   type BoardAdvancedOptions as AdvancedOptions,
@@ -154,3 +161,6 @@ export {
   type PaletteId,
   type TopLevelOptions as BoardOptions,
 } from './board';
+
+export { resolveComposition, type CompositionOptions, type CompositionLayout, type ImageRect } from './core/composition';
+export { runWorkerGeneration, isWorkerMessageForRequest, type WorkerInboundMessage, type WorkerOutboundMessage } from './worker-protocol';

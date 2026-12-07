@@ -1,6 +1,6 @@
 {
   "name": "mirrorpin-core",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "description": "拼豆图纸生成工具 · Alpha-aware 采样、CIEDE2000 与边缘感知空间量化内核",
   "type": "module",
   "main": "dist/index.js",

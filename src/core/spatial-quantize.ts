@@ -31,6 +31,7 @@ export function optimizeSpatialLabels(
     targetLabs[pixel] = targetLab(samples, pixel);
     usage[labels[pixel]!] = usage[labels[pixel]!]! + 1;
   }
+  if (samples.regionIds) return optimizeSourceRegions(samples, candidates, options, labels, targetLabs, paletteLabs);
   initializeTiedLabels(samples, candidates, labels, palette, usage);
 
   let energy = computeEnergy(samples, labels, targetLabs, paletteLabs, options);
@@ -74,6 +75,63 @@ export function optimizeSpatialLabels(
   }
 
   return { labels, iterations, energyBefore, energyAfter: energy };
+}
+
+/** One variable per projected source region. Accumulating the Potts
+ * contacts on this graph is equivalent to a joint move of all its beads. */
+function optimizeSourceRegions(
+  samples: GridSamples, candidates: PaletteCandidates, options: Required<SpatialQuantizeOptions>,
+  labels: Uint16Array, targets: readonly (Lab | undefined)[], labs: readonly Lab[],
+): SpatialQuantizeResult {
+  interface Node { seed: number; size: number; label: number; neighbors: Map<Node, number> }
+  const ids = samples.regionIds!;
+  const nodes = new Map<number, Node>();
+  for (let p = 0; p < labels.length; p++) {
+    if (!validCell(samples, p)) continue;
+    const id = ids[p]!;
+    let node = nodes.get(id);
+    if (!node) {
+      node = { seed: p, size: 0, label: labels[p]!, neighbors: new Map() };
+      nodes.set(id, node);
+    }
+    node.size++;
+  }
+  function connect(p: number, q: number, edge: number) {
+    if (ids[p] === ids[q] || !validCell(samples, q)) return;
+    const a = nodes.get(ids[p]!)!, b = nodes.get(ids[q]!)!;
+    const w = options.smoothness * Math.exp(-0.5 * (edge / options.edgeSigma) ** 2);
+    a.neighbors.set(b, (a.neighbors.get(b) ?? 0) + w);
+    b.neighbors.set(a, (b.neighbors.get(a) ?? 0) + w);
+  }
+  for (let p = 0; p < labels.length; p++) {
+    if (!validCell(samples, p)) continue;
+    if (p % samples.width + 1 < samples.width) connect(p, p + 1, samples.edgeX[p]!);
+    if (p + samples.width < labels.length) connect(p, p + samples.width, samples.edgeY[p]!);
+  }
+  const energyBefore = computeEnergy(samples, labels, targets, labs, options);
+  let iterations = 0;
+  for (; iterations < options.maxIterations; iterations++) {
+    let changed = false;
+    for (const node of nodes.values()) {
+      const start = candidates.topK * node.seed;
+      const choices = new Set(candidates.labels.subarray(start, start + candidates.topK));
+      const contact = new Map<number, number>();
+      for (const [other, weight] of node.neighbors) {
+        choices.add(other.label);
+        contact.set(other.label, (contact.get(other.label) ?? 0) + weight);
+      }
+      const cost = (id: number) => ciede2000(targets[node.seed]!, labs[id]!) * node.size - (contact.get(id) ?? 0);
+      let best = node.label, bestCost = cost(best);
+      for (const label of choices) {
+        const score = cost(label);
+        if (score < bestCost) { bestCost = score; best = label; }
+      }
+      if (best !== node.label) { node.label = best; changed = true; }
+    }
+    if (!changed) break;
+  }
+  for (let p = 0; p < labels.length; p++) if (validCell(samples, p)) labels[p] = nodes.get(ids[p]!)!.label;
+  return { labels, iterations, energyBefore, energyAfter: computeEnergy(samples, labels, targets, labs, options) };
 }
 
 function initializeTiedLabels(
